@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome adaptive icon silhouette strictly inside 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,26 L61,26 L75,40 L75,54.5 C72.9,53.2 70.5,52.5 68,52.5 C60.54,52.5 54.5,58.54 54.5,66 C54.5,73.46 60.54,79.5 68,79.5 C70.5,79.5 72.9,78.8 75,77.5 L75,78 C75,80.21 73.21,82 71,82 L42,82 C38.69,82 36,79.31 36,76 Z M44,42.4 C43.12,42.4 42.4,43.12 42.4,44 C42.4,44.88 43.12,45.6 44,45.6 L58,45.6 C58.88,45.6 59.6,44.88 59.6,44 C59.6,43.12 58.88,42.4 58,42.4 Z M44,50.4 C43.12,50.4 42.4,51.12 42.4,52 C42.4,52.88 43.12,53.6 44,53.6 L56,53.6 C56.88,53.6 57.6,52.88 57.6,52 C57.6,51.12 56.88,50.4 56,50.4 Z M68,56.5 L70.4,63.6 L77.5,66 L70.4,68.4 L68,75.5 L65.6,68.4 L58.5,66 L65.6,63.6 Z" />
+</vector>

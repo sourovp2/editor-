@@ -1,0 +1,358 @@
+package com.example.videostudio.model
+
+import java.util.UUID
+import kotlin.math.roundToLong
+
+enum class ProxyResolution(val label: String, val targetHeight: Int, val bitrateBps: Int) {
+    P360("360p Fast", 360, 1_200_000),
+    P540("540p Balanced", 540, 2_400_000),
+    P720("720p Sharp", 720, 4_200_000),
+    ORIGINAL("Original", 0, 0)
+}
+
+enum class PreviewQuality(val label: String, val maxPreviewWidth: Int) {
+    DRAFT("Draft (480px)", 480),
+    BALANCED("Balanced (720px)", 720),
+    HIGH("High (1080px)", 1080)
+}
+
+enum class TargetAspectRatio(val label: String, val ratio: Float) {
+    RATIO_16_9("16:9 YouTube", 16f / 9f),
+    RATIO_9_16("9:16 Reels", 9f / 16f),
+    RATIO_1_1("1:1 Square", 1f)
+}
+
+enum class CanvasFitMode(val label: String) {
+    FIT_BLACK("Fit"),
+    FILL_CROP("Fill Crop"),
+    BLUR_BACKGROUND("Blur BG")
+}
+
+enum class VideoTransitionType(val label: String) {
+    NONE("Cut"),
+    CROSSFADE("Fade"),
+    DIP_BLACK("Dip Black"),
+    SLIDE_LEFT("Slide")
+}
+
+enum class VideoFilterPreset(val label: String) {
+    NONE("Original"),
+    CINEMATIC("Cinematic"),
+    VIVID("Vivid"),
+    WARM_SUNSET("Warm"),
+    COOL_BLUE("Cool"),
+    NOIR_BW("B&W Noir"),
+    VINTAGE_FILM("Vintage")
+}
+
+data class VideoColorGrade(
+    val preset: VideoFilterPreset = VideoFilterPreset.NONE,
+    val brightness: Float = 0f,     // -0.45f .. +0.45f
+    val contrast: Float = 1f,       // 0.5f .. 1.75f
+    val saturation: Float = 1f,     // 0f .. 2f
+    val temperature: Float = 0f     // -1f (cool) .. +1f (warm)
+) {
+    val isIdentity: Boolean
+        get() = preset == VideoFilterPreset.NONE &&
+            brightness == 0f &&
+            contrast == 1f &&
+            saturation == 1f &&
+            temperature == 0f
+}
+
+enum class TextOverlayStyle(val label: String) {
+    TITLE("Title"),
+    SUBTITLE("Subtitle"),
+    LOWER_THIRD("Lower Third"),
+    WATERMARK("Watermark")
+}
+
+data class VideoTextOverlay(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String,
+    val style: TextOverlayStyle = TextOverlayStyle.SUBTITLE,
+    val startMs: Long = 0L,
+    val durationMs: Long = 3000L,
+    val posXNorm: Float = 0.5f,
+    val posYNorm: Float = 0.84f,
+    val fontSizeSp: Float = 20f,
+    val textColorArgb: Int = 0xFFFFFFFF.toInt(),
+    val bgColorArgb: Int = 0x99000000.toInt(),
+    val hasShadow: Boolean = true
+) {
+    val endMs: Long get() = startMs + durationMs.coerceAtLeast(300L)
+}
+
+enum class AudioTrackRole(val label: String) {
+    MUSIC("Music"),
+    VOICEOVER("Voiceover")
+}
+
+data class VideoAudioOverlay(
+    val id: String = UUID.randomUUID().toString(),
+    val displayName: String,
+    val filePath: String,
+    val role: AudioTrackRole = AudioTrackRole.MUSIC,
+    val startTimelineMs: Long = 0L,
+    val durationMs: Long = 3000L,
+    val volume: Float = 0.85f,      // 0f .. 1.5f
+    val fadeInMs: Long = 400L,
+    val fadeOutMs: Long = 600L,
+    val isMuted: Boolean = false
+)
+
+data class AudioPostSettings(
+    val noiseReduction: Float = 0f, // 0f .. 1f
+    val voiceClarity: Float = 0f,   // 0f .. 1f
+    val autoNormalize: Boolean = false
+) {
+    val hasActiveDsp: Boolean
+        get() = noiseReduction > 0.01f || voiceClarity > 0.01f || autoNormalize
+}
+
+enum class ExportProfile(val label: String, val maxHeight: Int, val targetFps: Int) {
+    HD_720P("720p HD", 720, 30),
+    FHD_1080P("1080p Full HD", 1080, 30),
+    UHD_4K("4K UHD", 2160, 30),
+    ORIGINAL_PASSTHROUGH("Match Source", 0, 0)
+}
+
+enum class ExportBitratePreset(val label: String, val bitrateBps: Int) {
+    STANDARD_4M("Compact (4 Mbps)", 4_000_000),
+    HIGH_8M("High (8 Mbps)", 8_000_000),
+    STUDIO_14M("Studio (14 Mbps)", 14_000_000)
+}
+
+enum class VideoWorkspaceTab(val label: String) {
+    TIMELINE("Timeline"),
+    EDIT_FX("Edit & FX"),
+    TEXT("Text"),
+    AUDIO("Audio"),
+    PROXY_PERF("Proxy"),
+    QUALITY_INSPECTOR("Quality")
+}
+
+enum class QualitySeverity(val label: String) {
+    CRITICAL("Critical"),
+    WARNING("Warning"),
+    INFO("Info")
+}
+
+enum class QualityRepairKind {
+    NONE,
+    TRIM_LEADING_ISSUE,
+    REDUCE_AUDIO_GAIN,
+    MATCH_EXPORT_PROFILE,
+    RELINK_MEDIA
+}
+
+enum class QualityIssueType(val displayName: String) {
+    BLACK_FRAME("Black Frames"),
+    FROZEN_FRAME("Frozen Frames"),
+    DROPPED_FRAMES("Dropped Frames"),
+    FLICKER("Exposure Flicker"),
+    OVEREXPOSURE("Overexposure"),
+    UNDEREXPOSURE("Underexposure"),
+    AUDIO_CLIPPING("Audio Clipping"),
+    AUDIO_SILENCE("Audio Silence"),
+    AV_SYNC_DRIFT("A/V Sync Drift"),
+    ASPECT_RATIO_MISMATCH("Aspect Ratio Mismatch"),
+    RESOLUTION_MISMATCH("Resolution Mismatch"),
+    MISSING_MEDIA("Missing Media"),
+    UNSUPPORTED_CODEC("Unsupported Codec"),
+    EXPORT_SETTING_MISMATCH("Export Setting Mismatch")
+}
+
+data class VideoClip(
+    val id: String = UUID.randomUUID().toString(),
+    val displayName: String,
+    val originalPath: String,
+    val proxyPath: String? = null,
+    val proxyResolution: ProxyResolution = ProxyResolution.ORIGINAL,
+    val durationMs: Long,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = durationMs,
+    val width: Int,
+    val height: Int,
+    val rotationDegrees: Int = 0,
+    val extraRotationDegrees: Int = 0,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val speed: Float = 1.0f,
+    val transitionOut: VideoTransitionType = VideoTransitionType.NONE,
+    val transitionDurationMs: Long = 500L,
+    val colorGrade: VideoColorGrade = VideoColorGrade(),
+    val frameRate: Float = 30f,
+    val videoMime: String = "video/avc",
+    val audioMime: String? = null,
+    val hasAudio: Boolean = false,
+    val bitrateBps: Long = 0L,
+    val audioGainDb: Float = 0f,
+    val isMuted: Boolean = false,
+    val waveformPeaks: List<Float> = emptyList(),
+    val thumbnailPaths: List<String> = emptyList(),
+    val codecSupported: Boolean = true,
+    val mediaAvailable: Boolean = true
+) {
+    val safeSpeed: Float
+        get() = speed.coerceIn(0.25f, 4.0f)
+
+    val effectiveDurationMs: Long
+        get() = ((trimEndMs - trimStartMs).coerceAtLeast(100L) / safeSpeed).roundToLong().coerceAtLeast(100L)
+
+    val totalRotationDegrees: Int
+        get() = ((rotationDegrees + extraRotationDegrees) % 360 + 360) % 360
+
+    val orientedWidth: Int
+        get() = if (totalRotationDegrees % 180 != 0) height else width
+
+    val orientedHeight: Int
+        get() = if (totalRotationDegrees % 180 != 0) width else height
+
+    val aspectRatio: Float
+        get() = if (orientedHeight > 0) orientedWidth.toFloat() / orientedHeight.toFloat() else 16f / 9f
+
+    fun activePlaybackPath(preferProxy: Boolean): String =
+        if (preferProxy && !proxyPath.isNullOrBlank()) proxyPath else originalPath
+}
+
+data class VideoProject(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "Untitled Video Project",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val targetAspectRatio: TargetAspectRatio = TargetAspectRatio.RATIO_16_9,
+    val canvasFitMode: CanvasFitMode = CanvasFitMode.FIT_BLACK,
+    val exportProfile: ExportProfile = ExportProfile.FHD_1080P,
+    val exportBitrate: ExportBitratePreset = ExportBitratePreset.HIGH_8M,
+    val universalReencodeExport: Boolean = true,
+    val preferredProxyResolution: ProxyResolution = ProxyResolution.P540,
+    val previewQuality: PreviewQuality = PreviewQuality.BALANCED,
+    val autoProxyEnabled: Boolean = true,
+    val useProxyForPlayback: Boolean = true,
+    val useProxyForExport: Boolean = false,
+    val clips: List<VideoClip> = emptyList(),
+    val textOverlays: List<VideoTextOverlay> = emptyList(),
+    val audioOverlays: List<VideoAudioOverlay> = emptyList(),
+    val audioPostSettings: AudioPostSettings = AudioPostSettings()
+) {
+    val totalDurationMs: Long
+        get() = clips.sumOf { it.effectiveDurationMs }
+
+    val requiresReencodeForEffects: Boolean
+        get() = universalReencodeExport ||
+            canvasFitMode != CanvasFitMode.FIT_BLACK ||
+            textOverlays.isNotEmpty() ||
+            audioOverlays.isNotEmpty() ||
+            audioPostSettings.hasActiveDsp ||
+            clips.any {
+                it.safeSpeed != 1f ||
+                    it.extraRotationDegrees != 0 ||
+                    it.flipHorizontal ||
+                    it.flipVertical ||
+                    it.transitionOut != VideoTransitionType.NONE ||
+                    !it.colorGrade.isIdentity ||
+                    it.audioGainDb != 0f
+            } ||
+            clips.map { Pair(it.orientedWidth, it.orientedHeight) }.distinct().size > 1
+}
+
+data class QualityIssueReportItem(
+    val id: String = UUID.randomUUID().toString(),
+    val clipId: String?,
+    val clipName: String,
+    val type: QualityIssueType,
+    val severity: QualitySeverity,
+    val timelineTimestampMs: Long,
+    val clipOffsetMs: Long,
+    val durationMs: Long = 0L,
+    val title: String,
+    val description: String,
+    val suggestedCorrection: String,
+    val repairKind: QualityRepairKind = QualityRepairKind.NONE
+)
+
+data class QualityInspectionReport(
+    val inspectedAtMs: Long = System.currentTimeMillis(),
+    val clipsScanned: Int,
+    val framesAnalyzed: Int,
+    val audioWindowsAnalyzed: Int,
+    val issues: List<QualityIssueReportItem>
+) {
+    val criticalCount: Int get() = issues.count { it.severity == QualitySeverity.CRITICAL }
+    val warningCount: Int get() = issues.count { it.severity == QualitySeverity.WARNING }
+    val infoCount: Int get() = issues.count { it.severity == QualitySeverity.INFO }
+}
+
+enum class RamPerformanceTier(
+    val label: String,
+    val thumbnailCacheBudgetMb: Int,
+    val proxyCacheBudgetMb: Int,
+    val autoProxyThresholdHeight: Int,
+    val defaultProxyResolution: ProxyResolution
+) {
+    TIER_4GB("4 GB Conservative", 32, 256, 720, ProxyResolution.P360),
+    TIER_6GB("6 GB Balanced", 64, 512, 1080, ProxyResolution.P540),
+    TIER_8GB("8 GB High Performance", 96, 1024, 1080, ProxyResolution.P540),
+    TIER_12GB_PLUS("12 GB+ Studio Pro", 160, 2048, 2160, ProxyResolution.P720)
+}
+
+enum class ThermalStateLevel(val label: String) {
+    NOMINAL("Cool / Nominal"),
+    MODERATE("Warm (Throttling Ready)"),
+    SEVERE("Hot (Proxy Recommended)"),
+    CRITICAL("Critical (Pause Heavy Jobs)")
+}
+
+data class DeviceRuntimeMetrics(
+    val totalRamMb: Long,
+    val availableRamMb: Long,
+    val usedHeapMb: Long,
+    val maxHeapMb: Long,
+    val tier: RamPerformanceTier,
+    val thermalState: ThermalStateLevel,
+    val proxyCacheBytes: Long,
+    val thumbnailCacheBytes: Long,
+    val activeProxyCount: Int,
+    val isLowMemory: Boolean
+)
+
+data class ProxyJobStatus(
+    val isRunning: Boolean = false,
+    val activeClipId: String? = null,
+    val activeClipName: String = "",
+    val progress: Float = 0f,
+    val stageLabel: String = "",
+    val lastResultMessage: String? = null,
+    val isError: Boolean = false
+)
+
+data class QualityScanStatus(
+    val isRunning: Boolean = false,
+    val progress: Float = 0f,
+    val stageLabel: String = "",
+    val activeClipName: String = ""
+)
+
+data class ExportJobStatus(
+    val isRunning: Boolean = false,
+    val progress: Float = 0f,
+    val stageLabel: String = "",
+    val exportedFilePath: String? = null,
+    val errorMessage: String? = null
+)
+
+data class VoiceoverRecorderStatus(
+    val isRecording: Boolean = false,
+    val elapsedMs: Long = 0L,
+    val levelNormalized: Float = 0f
+)
+
+data class VideoProjectSummary(
+    val id: String,
+    val name: String,
+    val clipCount: Int,
+    val totalDurationMs: Long,
+    val updatedAtMs: Long,
+    val thumbnailPath: String?
+)

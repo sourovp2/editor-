@@ -1,0 +1,6 @@
+{
+  "name": "Smart Editing Tools",
+  "description": "Privacy-first offline PDF Studio and PixelForge Photo Studio with optional user-consented Smart AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

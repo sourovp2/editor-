@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Isolated ephemeral workspace inside private cacheDir for PDF Studio -->
+    <cache-path
+        name="ephemeral_exports"
+        path="docugenius_ephemeral_workspace/" />
+    <!-- Scoped exports directory for PixelForge Photo Studio share actions -->
+    <cache-path
+        name="pixelforge_exports"
+        path="pixelforge_exports/" />
+    <!-- Scoped exports directory for PixelForge Video Studio MP4 exports -->
+    <cache-path
+        name="videostudio_exports"
+        path="videostudio/exports/" />
+</paths>

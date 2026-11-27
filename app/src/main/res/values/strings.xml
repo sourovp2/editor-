@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">Smart Editing Tools</string>
+    <string name="nav_studio">Home</string>
+    <string name="nav_tools">PDF</string>
+    <string name="nav_photo_studio">Photo</string>
+    <string name="nav_video_studio">Video</string>
+    <string name="nav_ai_lab">AI</string>
+    <string name="nav_privacy">Vault</string>
+    <string name="action_clear_workspace">Clear Workspace</string>
+    <string name="action_shred_now">Shred All Files</string>
+    <string name="badge_local_only">100% On-Device</string>
+    <string name="badge_ai_opt_in">Optional Smart AI</string>
+    <string name="consent_title">External Smart AI Processing</string>
+    <string name="consent_confirm">I Understand — Send to Smart AI</string>
+    <string name="consent_cancel">Cancel (Stay Offline)</string>
+    <string name="cd_clear_workspace">Delete temporary PDF workspace files</string>
+    <string name="cd_privacy_banner">Smart Editing Tools privacy-first PDF studio illustration</string>
+    <string name="cd_pixelforge_banner">PixelForge Photo Studio multi-layer editor illustration</string>
+    <string name="cd_app_brand_logo">Smart Editing Tools brand logo</string>
+    <string name="cd_navigate_back">Navigate back</string>
+</resources>
