@@ -5,26 +5,34 @@ import com.example.videostudio.model.AudioTrackRole
 import com.example.videostudio.model.CanvasFitMode
 import com.example.videostudio.model.ExportBitratePreset
 import com.example.videostudio.model.ExportProfile
+import com.example.videostudio.model.OverlayCornerShape
+import com.example.videostudio.model.OverlayLayerKind
+import com.example.videostudio.model.PanZoomPreset
 import com.example.videostudio.model.PreviewQuality
 import com.example.videostudio.model.ProxyResolution
 import com.example.videostudio.model.TargetAspectRatio
+import com.example.videostudio.model.TextAnimationType
 import com.example.videostudio.model.TextOverlayStyle
 import com.example.videostudio.model.VideoAudioOverlay
 import com.example.videostudio.model.VideoClip
 import com.example.videostudio.model.VideoColorGrade
 import com.example.videostudio.model.VideoFilterPreset
+import com.example.videostudio.model.VideoOverlayLayer
 import com.example.videostudio.model.VideoProject
 import com.example.videostudio.model.VideoProjectSummary
 import com.example.videostudio.model.VideoTextOverlay
 import com.example.videostudio.model.VideoTransitionType
+import com.example.videostudio.model.VideoVisualEffect
+import com.example.videostudio.model.VoiceEffectPreset
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /**
  * Pure local JSON storage & crash-recovery store for PixelForge Video Studio.
- * Backward-compatible schema supporting clips, transforms, transitions, color grades,
- * text overlays, music/voiceover tracks, and audio DSP settings.
+ * Backward-compatible schema v3 supporting clips, reverse, visual FX, pan & zoom,
+ * chroma key, PIP/sticker layers, animated text overlays, music/voiceover tracks,
+ * and audio DSP + voice FX settings.
  */
 class VideoProjectStore(private val rootDir: File) {
 
@@ -101,7 +109,7 @@ class VideoProjectStore(private val rootDir: File) {
 
     companion object {
         fun serializeProject(project: VideoProject): JSONObject = JSONObject().apply {
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("id", project.id)
             put("name", project.name)
             put("createdAtMs", project.createdAtMs)
@@ -117,18 +125,23 @@ class VideoProjectStore(private val rootDir: File) {
             put("useProxyForPlayback", project.useProxyForPlayback)
             put("useProxyForExport", project.useProxyForExport)
             put("clips", JSONArray().apply { project.clips.forEach { put(serializeClip(it)) } })
+            put("overlayLayers", JSONArray().apply { project.overlayLayers.forEach { put(serializeOverlayLayer(it)) } })
             put("textOverlays", JSONArray().apply { project.textOverlays.forEach { put(serializeTextOverlay(it)) } })
             put("audioOverlays", JSONArray().apply { project.audioOverlays.forEach { put(serializeAudioOverlay(it)) } })
             put("audioPostSettings", JSONObject().apply {
                 put("noiseReduction", project.audioPostSettings.noiseReduction.toDouble())
                 put("voiceClarity", project.audioPostSettings.voiceClarity.toDouble())
                 put("autoNormalize", project.audioPostSettings.autoNormalize)
+                put("voiceEffect", project.audioPostSettings.voiceEffect.name)
             })
         }
 
         fun deserializeProject(json: JSONObject): VideoProject {
             val clipsJson = json.optJSONArray("clips") ?: JSONArray()
             val clips = List(clipsJson.length()) { deserializeClip(clipsJson.getJSONObject(it)) }
+
+            val layersJson = json.optJSONArray("overlayLayers") ?: JSONArray()
+            val layers = List(layersJson.length()) { deserializeOverlayLayer(layersJson.getJSONObject(it)) }
 
             val textJson = json.optJSONArray("textOverlays") ?: JSONArray()
             val texts = List(textJson.length()) { deserializeTextOverlay(textJson.getJSONObject(it)) }
@@ -142,7 +155,8 @@ class VideoProjectStore(private val rootDir: File) {
                 AudioPostSettings(
                     noiseReduction = dspObj.optDouble("noiseReduction", 0.0).toFloat().coerceIn(0f, 1f),
                     voiceClarity = dspObj.optDouble("voiceClarity", 0.0).toFloat().coerceIn(0f, 1f),
-                    autoNormalize = dspObj.optBoolean("autoNormalize", false)
+                    autoNormalize = dspObj.optBoolean("autoNormalize", false),
+                    voiceEffect = parseEnum(dspObj.optString("voiceEffect"), VoiceEffectPreset.NORMAL)
                 )
             } else AudioPostSettings()
 
@@ -162,6 +176,7 @@ class VideoProjectStore(private val rootDir: File) {
                 useProxyForPlayback = json.optBoolean("useProxyForPlayback", true),
                 useProxyForExport = json.optBoolean("useProxyForExport", false),
                 clips = clips,
+                overlayLayers = layers,
                 textOverlays = texts,
                 audioOverlays = audios,
                 audioPostSettings = dsp
@@ -184,6 +199,7 @@ class VideoProjectStore(private val rootDir: File) {
             put("flipHorizontal", clip.flipHorizontal)
             put("flipVertical", clip.flipVertical)
             put("speed", clip.speed.toDouble())
+            put("isReversed", clip.isReversed)
             put("transitionOut", clip.transitionOut.name)
             put("transitionDurationMs", clip.transitionDurationMs)
             put("colorGrade", JSONObject().apply {
@@ -192,7 +208,14 @@ class VideoProjectStore(private val rootDir: File) {
                 put("contrast", clip.colorGrade.contrast.toDouble())
                 put("saturation", clip.colorGrade.saturation.toDouble())
                 put("temperature", clip.colorGrade.temperature.toDouble())
+                put("vignette", clip.colorGrade.vignette.toDouble())
             })
+            put("visualEffect", clip.visualEffect.name)
+            put("effectIntensity", clip.effectIntensity.toDouble())
+            put("panZoomPreset", clip.panZoomPreset.name)
+            put("chromaKeyEnabled", clip.chromaKeyEnabled)
+            put("chromaKeyColorArgb", clip.chromaKeyColorArgb)
+            put("chromaKeyTolerance", clip.chromaKeyTolerance.toDouble())
             put("frameRate", clip.frameRate.toDouble())
             put("videoMime", clip.videoMime)
             put("audioMime", clip.audioMime ?: JSONObject.NULL)
@@ -225,7 +248,8 @@ class VideoProjectStore(private val rootDir: File) {
                     brightness = gradeObj.optDouble("brightness", 0.0).toFloat(),
                     contrast = gradeObj.optDouble("contrast", 1.0).toFloat(),
                     saturation = gradeObj.optDouble("saturation", 1.0).toFloat(),
-                    temperature = gradeObj.optDouble("temperature", 0.0).toFloat()
+                    temperature = gradeObj.optDouble("temperature", 0.0).toFloat(),
+                    vignette = gradeObj.optDouble("vignette", 0.0).toFloat().coerceIn(0f, 1f)
                 )
             } else VideoColorGrade()
 
@@ -248,9 +272,16 @@ class VideoProjectStore(private val rootDir: File) {
                 flipHorizontal = json.optBoolean("flipHorizontal", false),
                 flipVertical = json.optBoolean("flipVertical", false),
                 speed = json.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4.0f),
+                isReversed = json.optBoolean("isReversed", false),
                 transitionOut = parseEnum(json.optString("transitionOut"), VideoTransitionType.NONE),
                 transitionDurationMs = json.optLong("transitionDurationMs", 500L).coerceIn(150L, 1500L),
                 colorGrade = grade,
+                visualEffect = parseEnum(json.optString("visualEffect"), VideoVisualEffect.NONE),
+                effectIntensity = json.optDouble("effectIntensity", 0.65).toFloat().coerceIn(0.1f, 1f),
+                panZoomPreset = parseEnum(json.optString("panZoomPreset"), PanZoomPreset.NONE),
+                chromaKeyEnabled = json.optBoolean("chromaKeyEnabled", false),
+                chromaKeyColorArgb = json.optInt("chromaKeyColorArgb", 0xFF00FF00.toInt()),
+                chromaKeyTolerance = json.optDouble("chromaKeyTolerance", 0.35).toFloat().coerceIn(0.08f, 0.85f),
                 frameRate = json.optDouble("frameRate", 30.0).toFloat(),
                 videoMime = json.optString("videoMime", "video/avc"),
                 audioMime = if (json.isNull("audioMime")) null else json.optString("audioMime").takeIf { it.isNotBlank() },
@@ -265,10 +296,49 @@ class VideoProjectStore(private val rootDir: File) {
             )
         }
 
+        private fun serializeOverlayLayer(item: VideoOverlayLayer): JSONObject = JSONObject().apply {
+            put("id", item.id)
+            put("kind", item.kind.name)
+            put("label", item.label)
+            put("imagePath", item.imagePath ?: JSONObject.NULL)
+            put("stickerGlyph", item.stickerGlyph)
+            put("startMs", item.startMs)
+            put("durationMs", item.durationMs)
+            put("posXNorm", item.posXNorm.toDouble())
+            put("posYNorm", item.posYNorm.toDouble())
+            put("scale", item.scale.toDouble())
+            put("rotationDeg", item.rotationDeg.toDouble())
+            put("opacity", item.opacity.toDouble())
+            put("cornerShape", item.cornerShape.name)
+            put("chromaKeyEnabled", item.chromaKeyEnabled)
+            put("chromaKeyColorArgb", item.chromaKeyColorArgb)
+            put("chromaKeyTolerance", item.chromaKeyTolerance.toDouble())
+        }
+
+        private fun deserializeOverlayLayer(json: JSONObject): VideoOverlayLayer = VideoOverlayLayer(
+            id = json.getString("id"),
+            kind = parseEnum(json.optString("kind"), OverlayLayerKind.STICKER),
+            label = json.optString("label", "Layer"),
+            imagePath = if (json.isNull("imagePath")) null else json.optString("imagePath").takeIf { it.isNotBlank() },
+            stickerGlyph = json.optString("stickerGlyph", "🔥"),
+            startMs = json.optLong("startMs", 0L).coerceAtLeast(0L),
+            durationMs = json.optLong("durationMs", 3500L).coerceAtLeast(300L),
+            posXNorm = json.optDouble("posXNorm", 0.5).toFloat().coerceIn(0.05f, 0.95f),
+            posYNorm = json.optDouble("posYNorm", 0.35).toFloat().coerceIn(0.05f, 0.95f),
+            scale = json.optDouble("scale", 0.42).toFloat().coerceIn(0.15f, 1.4f),
+            rotationDeg = json.optDouble("rotationDeg", 0.0).toFloat().coerceIn(-180f, 180f),
+            opacity = json.optDouble("opacity", 1.0).toFloat().coerceIn(0.1f, 1f),
+            cornerShape = parseEnum(json.optString("cornerShape"), OverlayCornerShape.ROUNDED),
+            chromaKeyEnabled = json.optBoolean("chromaKeyEnabled", false),
+            chromaKeyColorArgb = json.optInt("chromaKeyColorArgb", 0xFF00FF00.toInt()),
+            chromaKeyTolerance = json.optDouble("chromaKeyTolerance", 0.35).toFloat().coerceIn(0.08f, 0.85f)
+        )
+
         private fun serializeTextOverlay(item: VideoTextOverlay): JSONObject = JSONObject().apply {
             put("id", item.id)
             put("text", item.text)
             put("style", item.style.name)
+            put("animation", item.animation.name)
             put("startMs", item.startMs)
             put("durationMs", item.durationMs)
             put("posXNorm", item.posXNorm.toDouble())
@@ -283,6 +353,7 @@ class VideoProjectStore(private val rootDir: File) {
             id = json.getString("id"),
             text = json.optString("text", ""),
             style = parseEnum(json.optString("style"), TextOverlayStyle.SUBTITLE),
+            animation = parseEnum(json.optString("animation"), TextAnimationType.FADE_IN),
             startMs = json.optLong("startMs", 0L).coerceAtLeast(0L),
             durationMs = json.optLong("durationMs", 3000L).coerceAtLeast(300L),
             posXNorm = json.optDouble("posXNorm", 0.5).toFloat().coerceIn(0.05f, 0.95f),

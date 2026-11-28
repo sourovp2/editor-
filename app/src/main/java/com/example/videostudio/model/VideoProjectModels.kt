@@ -32,7 +32,11 @@ enum class VideoTransitionType(val label: String) {
     NONE("Cut"),
     CROSSFADE("Fade"),
     DIP_BLACK("Dip Black"),
-    SLIDE_LEFT("Slide")
+    DIP_WHITE("Dip White"),
+    SLIDE_LEFT("Slide Left"),
+    SLIDE_RIGHT("Slide Right"),
+    ZOOM_IN("Zoom"),
+    WIPE_LEFT("Wipe")
 }
 
 enum class VideoFilterPreset(val label: String) {
@@ -42,7 +46,77 @@ enum class VideoFilterPreset(val label: String) {
     WARM_SUNSET("Warm"),
     COOL_BLUE("Cool"),
     NOIR_BW("B&W Noir"),
-    VINTAGE_FILM("Vintage")
+    VINTAGE_FILM("Vintage"),
+    TEAL_ORANGE("Teal & Orange"),
+    GOLDEN_HOUR("Golden"),
+    CYBER_NEON("Cyber")
+}
+
+enum class VideoVisualEffect(val label: String) {
+    NONE("None"),
+    GLITCH_RGB("Glitch"),
+    RETRO_VHS("VHS"),
+    PIXEL_MOSAIC("Mosaic"),
+    DREAMY_BLOOM("Dreamy"),
+    MIRROR_SPLIT("Mirror"),
+    VIGNETTE_DARK("Cinema"),
+    FLASH_BEAT("Flash")
+}
+
+enum class PanZoomPreset(val label: String, val startScale: Float, val endScale: Float, val startPanX: Float = 0f, val endPanX: Float = 0f) {
+    NONE("Static", 1f, 1f),
+    ZOOM_IN("Zoom In", 1.0f, 1.28f),
+    ZOOM_OUT("Zoom Out", 1.28f, 1.0f),
+    PAN_LEFT("Pan Left", 1.18f, 1.18f, 0.08f, -0.08f),
+    PAN_RIGHT("Pan Right", 1.18f, 1.18f, -0.08f, 0.08f)
+}
+
+enum class VoiceEffectPreset(val label: String) {
+    NORMAL("Original"),
+    PODCAST_WARM("Studio"),
+    CHIPMUNK("High Pitch"),
+    DEEP_VOICE("Deep Bass"),
+    ROBOT_ECHO("Echo")
+}
+
+enum class TextAnimationType(val label: String) {
+    NONE("None"),
+    FADE_IN("Fade"),
+    POP_SCALE("Pop"),
+    SLIDE_UP("Slide Up"),
+    TYPEWRITER("Typewriter")
+}
+
+enum class OverlayLayerKind(val label: String) {
+    IMAGE("PIP Photo"),
+    STICKER("Sticker")
+}
+
+enum class OverlayCornerShape(val label: String) {
+    RECT("Square"),
+    ROUNDED("Rounded"),
+    CIRCLE("Circle")
+}
+
+data class VideoOverlayLayer(
+    val id: String = UUID.randomUUID().toString(),
+    val kind: OverlayLayerKind = OverlayLayerKind.STICKER,
+    val label: String = "Sticker",
+    val imagePath: String? = null,
+    val stickerGlyph: String = "🔥",
+    val startMs: Long = 0L,
+    val durationMs: Long = 3500L,
+    val posXNorm: Float = 0.5f,
+    val posYNorm: Float = 0.35f,
+    val scale: Float = 0.42f,         // 0.15f .. 1.4f
+    val rotationDeg: Float = 0f,      // -180f .. 180f
+    val opacity: Float = 1f,          // 0.1f .. 1f
+    val cornerShape: OverlayCornerShape = OverlayCornerShape.ROUNDED,
+    val chromaKeyEnabled: Boolean = false,
+    val chromaKeyColorArgb: Int = 0xFF00FF00.toInt(),
+    val chromaKeyTolerance: Float = 0.35f
+) {
+    val endMs: Long get() = startMs + durationMs.coerceAtLeast(300L)
 }
 
 data class VideoColorGrade(
@@ -50,14 +124,16 @@ data class VideoColorGrade(
     val brightness: Float = 0f,     // -0.45f .. +0.45f
     val contrast: Float = 1f,       // 0.5f .. 1.75f
     val saturation: Float = 1f,     // 0f .. 2f
-    val temperature: Float = 0f     // -1f (cool) .. +1f (warm)
+    val temperature: Float = 0f,    // -1f (cool) .. +1f (warm)
+    val vignette: Float = 0f        // 0f .. 1f
 ) {
     val isIdentity: Boolean
         get() = preset == VideoFilterPreset.NONE &&
             brightness == 0f &&
             contrast == 1f &&
             saturation == 1f &&
-            temperature == 0f
+            temperature == 0f &&
+            vignette <= 0.01f
 }
 
 enum class TextOverlayStyle(val label: String) {
@@ -71,6 +147,7 @@ data class VideoTextOverlay(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val style: TextOverlayStyle = TextOverlayStyle.SUBTITLE,
+    val animation: TextAnimationType = TextAnimationType.FADE_IN,
     val startMs: Long = 0L,
     val durationMs: Long = 3000L,
     val posXNorm: Float = 0.5f,
@@ -104,10 +181,14 @@ data class VideoAudioOverlay(
 data class AudioPostSettings(
     val noiseReduction: Float = 0f, // 0f .. 1f
     val voiceClarity: Float = 0f,   // 0f .. 1f
-    val autoNormalize: Boolean = false
+    val autoNormalize: Boolean = false,
+    val voiceEffect: VoiceEffectPreset = VoiceEffectPreset.NORMAL
 ) {
     val hasActiveDsp: Boolean
-        get() = noiseReduction > 0.01f || voiceClarity > 0.01f || autoNormalize
+        get() = noiseReduction > 0.01f ||
+            voiceClarity > 0.01f ||
+            autoNormalize ||
+            voiceEffect != VoiceEffectPreset.NORMAL
 }
 
 enum class ExportProfile(val label: String, val maxHeight: Int, val targetFps: Int) {
@@ -179,9 +260,16 @@ data class VideoClip(
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     val speed: Float = 1.0f,
+    val isReversed: Boolean = false,
     val transitionOut: VideoTransitionType = VideoTransitionType.NONE,
     val transitionDurationMs: Long = 500L,
     val colorGrade: VideoColorGrade = VideoColorGrade(),
+    val visualEffect: VideoVisualEffect = VideoVisualEffect.NONE,
+    val effectIntensity: Float = 0.65f,
+    val panZoomPreset: PanZoomPreset = PanZoomPreset.NONE,
+    val chromaKeyEnabled: Boolean = false,
+    val chromaKeyColorArgb: Int = 0xFF00FF00.toInt(),
+    val chromaKeyTolerance: Float = 0.35f,
     val frameRate: Float = 30f,
     val videoMime: String = "video/avc",
     val audioMime: String? = null,
@@ -232,6 +320,7 @@ data class VideoProject(
     val useProxyForPlayback: Boolean = true,
     val useProxyForExport: Boolean = false,
     val clips: List<VideoClip> = emptyList(),
+    val overlayLayers: List<VideoOverlayLayer> = emptyList(),
     val textOverlays: List<VideoTextOverlay> = emptyList(),
     val audioOverlays: List<VideoAudioOverlay> = emptyList(),
     val audioPostSettings: AudioPostSettings = AudioPostSettings()
@@ -242,16 +331,21 @@ data class VideoProject(
     val requiresReencodeForEffects: Boolean
         get() = universalReencodeExport ||
             canvasFitMode != CanvasFitMode.FIT_BLACK ||
+            overlayLayers.isNotEmpty() ||
             textOverlays.isNotEmpty() ||
             audioOverlays.isNotEmpty() ||
             audioPostSettings.hasActiveDsp ||
             clips.any {
                 it.safeSpeed != 1f ||
+                    it.isReversed ||
                     it.extraRotationDegrees != 0 ||
                     it.flipHorizontal ||
                     it.flipVertical ||
                     it.transitionOut != VideoTransitionType.NONE ||
                     !it.colorGrade.isIdentity ||
+                    it.visualEffect != VideoVisualEffect.NONE ||
+                    it.panZoomPreset != PanZoomPreset.NONE ||
+                    it.chromaKeyEnabled ||
                     it.audioGainDb != 0f
             } ||
             clips.map { Pair(it.orientedWidth, it.orientedHeight) }.distinct().size > 1

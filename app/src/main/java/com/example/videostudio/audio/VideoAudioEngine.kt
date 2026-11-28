@@ -15,6 +15,7 @@ import com.example.videostudio.model.AudioPostSettings
 import com.example.videostudio.model.AudioTrackRole
 import com.example.videostudio.model.VideoAudioOverlay
 import com.example.videostudio.model.VideoProject
+import com.example.videostudio.model.VoiceEffectPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -297,6 +298,9 @@ class VideoAudioEngine(private val context: Context) {
                         speed = clip.safeSpeed
                     )
                     if (clipPcm != null) {
+                        if (clip.isReversed) {
+                            reverseStereoFramesInPlace(clipPcm)
+                        }
                         val gain = 10.0.pow(clip.audioGainDb / 20.0).toFloat()
                         mixIntoMaster(
                             master = mix,
@@ -331,15 +335,31 @@ class VideoAudioEngine(private val context: Context) {
                 )
             }
 
-            // 3. Apply Offline Audio Cleanup DSP (Noise Reduction, Voice Clarity, Auto Normalization + Soft Limiter)
+            // 3. Apply Offline Audio Cleanup DSP (Noise Reduction, Voice Clarity, Voice FX, Auto Normalization + Soft Limiter)
             applyOfflineAudioDsp(mix, project.audioPostSettings)
             mix
+        }
+
+        private fun reverseStereoFramesInPlace(stereoPcm: FloatArray) {
+            val frames = stereoPcm.size / MIX_CHANNELS
+            for (f in 0 until frames / 2) {
+                val mirror = frames - 1 - f
+                val i1 = f * 2
+                val i2 = mirror * 2
+                val tmpL = stereoPcm[i1]
+                val tmpR = stereoPcm[i1 + 1]
+                stereoPcm[i1] = stereoPcm[i2]
+                stereoPcm[i1 + 1] = stereoPcm[i2 + 1]
+                stereoPcm[i2] = tmpL
+                stereoPcm[i2 + 1] = tmpR
+            }
         }
 
         /**
          * Pure DSP pipeline (unit-testable on JVM):
          * - Adaptive soft-knee noise gate/expander for room hiss reduction
          * - 1-pole high-pass + vocal presence shelf for Voice Clarity
+         * - Creative Voice Changer FX (Studio Warm, Chipmunk, Deep Bass, Robot Echo)
          * - RMS Loudness Normalization + hyperbolic tangent soft limiter preventing digital clipping
          */
         fun applyOfflineAudioDsp(stereoPcm: FloatArray, settings: AudioPostSettings) {
@@ -400,7 +420,42 @@ class VideoAudioEngine(private val context: Context) {
                 }
             }
 
-            // C. Auto Loudness Normalization (-14 LUFS approx RMS target ~0.18)
+            // C. Creative Voice Effect Presets (KineMaster / Filmora Voice Changer)
+            when (settings.voiceEffect) {
+                VoiceEffectPreset.NORMAL -> Unit
+                VoiceEffectPreset.PODCAST_WARM -> {
+                    // Low-shelf broadcast warmth + gentle compression sheen
+                    var lpL = 0f
+                    var lpR = 0f
+                    var idx = 0
+                    while (idx + 1 < stereoPcm.size) {
+                        lpL += (stereoPcm[idx] - lpL) * 0.08f
+                        lpR += (stereoPcm[idx + 1] - lpR) * 0.08f
+                        stereoPcm[idx] = stereoPcm[idx] * 0.92f + lpL * 0.34f
+                        stereoPcm[idx + 1] = stereoPcm[idx + 1] * 0.92f + lpR * 0.34f
+                        idx += 2
+                    }
+                }
+                VoiceEffectPreset.CHIPMUNK -> {
+                    applyGranularPitchShift(stereoPcm, pitchFactor = 1.38f)
+                }
+                VoiceEffectPreset.DEEP_VOICE -> {
+                    applyGranularPitchShift(stereoPcm, pitchFactor = 0.76f)
+                }
+                VoiceEffectPreset.ROBOT_ECHO -> {
+                    // Comb-filter metallic ring + 140ms studio echo feedback
+                    val delaySamples = (MIX_SAMPLE_RATE * 0.140f).roundToInt() * MIX_CHANNELS
+                    val ringDelay = (MIX_SAMPLE_RATE * 0.012f).roundToInt() * MIX_CHANNELS
+                    for (i in stereoPcm.indices) {
+                        var v = stereoPcm[i]
+                        if (i >= ringDelay) v += stereoPcm[i - ringDelay] * 0.32f
+                        if (i >= delaySamples) v += stereoPcm[i - delaySamples] * 0.38f
+                        stereoPcm[i] = v * 0.78f
+                    }
+                }
+            }
+
+            // D. Auto Loudness Normalization (-14 LUFS approx RMS target ~0.18)
             var normGain = 1f
             if (settings.autoNormalize) {
                 var sumSq = 0.0
@@ -411,7 +466,7 @@ class VideoAudioEngine(private val context: Context) {
                 }
             }
 
-            // D. True-Peak Soft Limiter (guarantees zero harsh digital clipping)
+            // E. True-Peak Soft Limiter (guarantees zero harsh digital clipping)
             for (i in stereoPcm.indices) {
                 val scaled = stereoPcm[i] * normGain
                 stereoPcm[i] = if (abs(scaled) > 0.92f) {
@@ -419,6 +474,29 @@ class VideoAudioEngine(private val context: Context) {
                 } else {
                     scaled
                 }
+            }
+        }
+
+        private fun applyGranularPitchShift(stereoPcm: FloatArray, pitchFactor: Float) {
+            val totalFrames = stereoPcm.size / MIX_CHANNELS
+            if (totalFrames < 64) return
+            val src = stereoPcm.copyOf()
+            val grainFrames = 1764 // ~40ms Hann-windowed grain so duration stays 100% locked
+            val hop = grainFrames / 2
+            stereoPcm.fill(0f)
+
+            var outStart = 0
+            while (outStart < totalFrames) {
+                val len = min(grainFrames, totalFrames - outStart)
+                for (k in 0 until len) {
+                    val window = 0.5f * (1f - kotlin.math.cos(2.0 * kotlin.math.PI * k / grainFrames).toFloat())
+                    val srcFrame = (outStart + (k * pitchFactor).toInt()).coerceIn(0, totalFrames - 1)
+                    val dstIdx = (outStart + k) * 2
+                    val srcIdx = srcFrame * 2
+                    stereoPcm[dstIdx] += src[srcIdx] * window
+                    stereoPcm[dstIdx + 1] += src[srcIdx + 1] * window
+                }
+                outStart += hop
             }
         }
 

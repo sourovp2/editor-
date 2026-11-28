@@ -10,19 +10,26 @@ import com.example.videostudio.model.AudioTrackRole
 import com.example.videostudio.model.CanvasFitMode
 import com.example.videostudio.model.ExportBitratePreset
 import com.example.videostudio.model.ExportProfile
+import com.example.videostudio.model.OverlayCornerShape
+import com.example.videostudio.model.OverlayLayerKind
+import com.example.videostudio.model.PanZoomPreset
 import com.example.videostudio.model.ProxyResolution
 import com.example.videostudio.model.QualityIssueType
 import com.example.videostudio.model.QualityRepairKind
 import com.example.videostudio.model.RamPerformanceTier
 import com.example.videostudio.model.TargetAspectRatio
+import com.example.videostudio.model.TextAnimationType
 import com.example.videostudio.model.TextOverlayStyle
 import com.example.videostudio.model.VideoAudioOverlay
 import com.example.videostudio.model.VideoClip
 import com.example.videostudio.model.VideoColorGrade
 import com.example.videostudio.model.VideoFilterPreset
+import com.example.videostudio.model.VideoOverlayLayer
 import com.example.videostudio.model.VideoProject
 import com.example.videostudio.model.VideoTextOverlay
 import com.example.videostudio.model.VideoTransitionType
+import com.example.videostudio.model.VideoVisualEffect
+import com.example.videostudio.model.VoiceEffectPreset
 import com.example.videostudio.proxy.SmartProxyPerformanceEngine
 import com.example.videostudio.render.VideoFrameCompositor
 import com.example.videostudio.storage.VideoProjectStore
@@ -456,5 +463,83 @@ class VideoStudioPhase1Test {
         assertEquals(AudioTrackRole.MUSIC, loaded.audioOverlays[0].role)
         assertEquals(0.45f, loaded.audioPostSettings.noiseReduction, 0.001f)
         assertTrue(loaded.audioPostSettings.autoNormalize)
+    }
+
+    @Test
+    fun projectStoreV3_persistsKineMasterFilmoraLayersEffectsAndLutPresets() {
+        val storeRoot = tempFolder.newFolder("videostudio_store_v3")
+        val mediaFile = tempFolder.newFile("clip_v3.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val pipFile = tempFolder.newFile("pip.png").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+        val store = VideoProjectStore(storeRoot)
+
+        val project = VideoProject(
+            id = "proj_v3",
+            name = "Pro Cinema Edit",
+            clips = listOf(
+                VideoClip(
+                    id = "c_pro",
+                    displayName = "Scene.mp4",
+                    originalPath = mediaFile.absolutePath,
+                    durationMs = 5000L,
+                    width = 1920,
+                    height = 1080,
+                    isReversed = true,
+                    transitionOut = VideoTransitionType.ZOOM_IN,
+                    colorGrade = VideoColorGrade(
+                        preset = VideoFilterPreset.TEAL_ORANGE,
+                        vignette = 0.55f
+                    ),
+                    visualEffect = VideoVisualEffect.GLITCH_RGB,
+                    effectIntensity = 0.8f,
+                    panZoomPreset = PanZoomPreset.ZOOM_IN,
+                    chromaKeyEnabled = true,
+                    chromaKeyColorArgb = 0xFF00FF00.toInt(),
+                    chromaKeyTolerance = 0.42f
+                )
+            ),
+            overlayLayers = listOf(
+                VideoOverlayLayer(
+                    id = "ov1",
+                    kind = OverlayLayerKind.IMAGE,
+                    label = "Logo PIP",
+                    imagePath = pipFile.absolutePath,
+                    startMs = 400L,
+                    durationMs = 2600L,
+                    cornerShape = OverlayCornerShape.CIRCLE,
+                    chromaKeyEnabled = true
+                )
+            ),
+            textOverlays = listOf(
+                VideoTextOverlay(
+                    id = "tx1",
+                    text = "ভাইরাল হুক",
+                    animation = TextAnimationType.POP_SCALE
+                )
+            ),
+            audioPostSettings = AudioPostSettings(voiceEffect = VoiceEffectPreset.PODCAST_WARM)
+        )
+
+        store.saveProject(project)
+        val loaded = store.loadProject("proj_v3")
+        assertNotNull(loaded)
+        loaded!!
+        val clip = loaded.clips.first()
+        assertTrue(clip.isReversed)
+        assertEquals(VideoTransitionType.ZOOM_IN, clip.transitionOut)
+        assertEquals(VideoFilterPreset.TEAL_ORANGE, clip.colorGrade.preset)
+        assertEquals(0.55f, clip.colorGrade.vignette, 0.001f)
+        assertEquals(VideoVisualEffect.GLITCH_RGB, clip.visualEffect)
+        assertEquals(PanZoomPreset.ZOOM_IN, clip.panZoomPreset)
+        assertTrue(clip.chromaKeyEnabled)
+        assertEquals(1, loaded.overlayLayers.size)
+        assertEquals(OverlayCornerShape.CIRCLE, loaded.overlayLayers.first().cornerShape)
+        assertEquals(TextAnimationType.POP_SCALE, loaded.textOverlays.first().animation)
+        assertEquals(VoiceEffectPreset.PODCAST_WARM, loaded.audioPostSettings.voiceEffect)
+
+        for (preset in listOf(VideoFilterPreset.TEAL_ORANGE, VideoFilterPreset.GOLDEN_HOUR, VideoFilterPreset.CYBER_NEON)) {
+            val matrix = VideoFrameCompositor.buildComposeColorMatrixValues(VideoColorGrade(preset = preset))
+            assertEquals(20, matrix.size)
+            assertTrue(matrix.all { it.isFinite() })
+        }
     }
 }

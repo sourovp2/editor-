@@ -50,7 +50,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,12 +64,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.icons.StudioIconBadge
 import com.example.ui.icons.StudioIconBadgeSize
 import com.example.ui.icons.StudioIcons
 import com.example.videostudio.inspector.SmartVideoQualityInspector
 import com.example.videostudio.model.DeviceRuntimeMetrics
+import com.example.videostudio.model.TargetAspectRatio
 import com.example.videostudio.model.VideoProjectSummary
 import java.io.File
 import java.text.SimpleDateFormat
@@ -85,6 +89,7 @@ fun VideoStudioHomeScreen(
         BackHandler(onBack = onBackHome)
     }
     val state by videoViewModel.uiState.collectAsStateWithLifecycle()
+    var selectedStartRatio by remember { mutableStateOf(TargetAspectRatio.RATIO_9_16) }
 
     LaunchedEffect(Unit) {
         videoViewModel.refreshDashboard()
@@ -95,7 +100,7 @@ fun VideoStudioHomeScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            videoViewModel.createNewProject {
+            videoViewModel.createNewProject(targetAspectRatio = selectedStartRatio) {
                 videoViewModel.importVideos(uris, autoOpenEditor = onOpenEditor)
             }
         }
@@ -106,7 +111,7 @@ fun VideoStudioHomeScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
-            videoViewModel.createNewProject {
+            videoViewModel.createNewProject(targetAspectRatio = selectedStartRatio) {
                 videoViewModel.importVideos(uris, autoOpenEditor = onOpenEditor)
             }
         }
@@ -136,12 +141,12 @@ fun VideoStudioHomeScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PixelForge Video Studio",
+                        text = "Video Studio Pro",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Offline Pro Engine • Phase 1: Smart Proxy & Quality Inspector",
+                        text = "Multi-Track Filmstrip Editor • Filters • Music • Text • 1080p MP4",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -195,11 +200,11 @@ fun VideoStudioHomeScreen(
             }
         }
 
-        // Hero launch card
+        // Hero KineMaster / Filmora-style Creator Launch Card
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
-                border = BorderStroke(1.dp, Color(0x55B96CFF)),
+                border = BorderStroke(1.dp, Color(0x55FF3B5C)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
@@ -207,7 +212,7 @@ fun VideoStudioHomeScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF1A102B), Color(0xFF2B1746), Color(0xFF141826))
+                                listOf(Color(0xFF10131C), Color(0xFF1E142B), Color(0xFF2B1224))
                             )
                         )
                         .padding(18.dp)
@@ -219,27 +224,70 @@ fun VideoStudioHomeScreen(
                         ) {
                             StudioIconBadge(
                                 icon = StudioIcons.VideoStudioBrand,
-                                containerColor = Color(0x33D977FF),
-                                iconTint = Color(0xFFE4A6FF),
+                                containerColor = Color(0x33FF3B5C),
+                                iconTint = Color(0xFFFF6B81),
                                 size = StudioIconBadgeSize.Large
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "100% ON-DEVICE • ZERO CLOUD",
+                                    text = "PRO MULTI-TRACK STUDIO",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFE4A6FF),
+                                    color = Color(0xFFFF6B81),
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Non-Destructive Timeline",
+                                    text = "Create New Video",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Smart Proxy Engine (360p/540p/720p), 14-point Pre-Export Quality Inspector, and real MP4 muxing.",
+                                    text = "Filmstrip scrubbing, drag-to-trim, transitions, speed, filters, voiceover & 1080p MP4 export.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFD6CEE8)
+                                    color = Color(0xFFC5CDDF)
                                 )
+                            }
+                        }
+
+                        // KineMaster-style Aspect Ratio Quick-Start Selector
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TargetAspectRatio.entries.forEach { ratio ->
+                                val isSel = selectedStartRatio == ratio
+                                Surface(
+                                    onClick = { selectedStartRatio = ratio },
+                                    color = if (isSel) Color(0xFFFF3B5C) else Color(0xFF1A2030),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSel) Color(0xFFFF889E) else Color(0xFF333F59)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = ratio.label.substringBefore(' '),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = when (ratio) {
+                                                TargetAspectRatio.RATIO_16_9 -> "YouTube"
+                                                TargetAspectRatio.RATIO_9_16 -> "Reels / Short"
+                                                TargetAspectRatio.RATIO_1_1 -> "Square"
+                                            },
+                                            fontSize = 9.sp,
+                                            color = if (isSel) Color(0xFFFFE5EA) else Color(0xFF9EAAC2),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -251,10 +299,10 @@ fun VideoStudioHomeScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color(0xFFE4A6FF)
+                                    color = Color(0xFFFF3B5C)
                                 )
                                 Text(
-                                    text = "Probing video codecs & copying to local project storage...",
+                                    text = "Loading video frames & audio waveforms...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White
                                 )
@@ -272,8 +320,8 @@ fun VideoStudioHomeScreen(
                                     )
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFC06BFF),
-                                    contentColor = Color(0xFF150826)
+                                    containerColor = Color(0xFFFF3B5C),
+                                    contentColor = Color.White
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -281,13 +329,13 @@ fun VideoStudioHomeScreen(
                             ) {
                                 Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Import Video", maxLines = 1, softWrap = false)
+                                Text("New Project", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
                                     documentVideoPicker.launch(arrayOf("video/*"))
                                 },
-                                border = BorderStroke(1.dp, Color(0x88E4A6FF)),
+                                border = BorderStroke(1.dp, Color(0x88FF6B81)),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                 modifier = Modifier
                                     .weight(1f)
@@ -301,17 +349,20 @@ fun VideoStudioHomeScreen(
 
                         OutlinedButton(
                             onClick = {
-                                videoViewModel.createNewProject(onReady = onOpenEditor)
+                                videoViewModel.createNewProject(
+                                    targetAspectRatio = selectedStartRatio,
+                                    onReady = onOpenEditor
+                                )
                             },
-                            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE8E2F5)),
+                            border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD5DEF0)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("video_new_blank_project_btn")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Create Empty Timeline Project")
+                            Text("Open Blank Timeline")
                         }
                     }
                 }

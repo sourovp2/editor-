@@ -7,8 +7,13 @@ import android.media.PlaybackParams
 import android.os.Build
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,18 +29,25 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,27 +71,41 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Brush
 import com.example.videostudio.inspector.SmartVideoQualityInspector
 import com.example.videostudio.model.CanvasFitMode
+import com.example.videostudio.model.OverlayCornerShape
+import com.example.videostudio.model.OverlayLayerKind
+import com.example.videostudio.model.PanZoomPreset
+import com.example.videostudio.model.TextAnimationType
 import com.example.videostudio.model.TextOverlayStyle
 import com.example.videostudio.model.VideoClip
+import com.example.videostudio.model.VideoFilterPreset
+import com.example.videostudio.model.VideoOverlayLayer
 import com.example.videostudio.model.VideoProject
 import com.example.videostudio.model.VideoTextOverlay
 import com.example.videostudio.model.VideoTransitionType
+import com.example.videostudio.model.VideoVisualEffect
 import com.example.videostudio.render.VideoFrameCompositor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -94,9 +120,18 @@ fun VideoRealtimePreviewPlayer(
     state: VideoStudioUiState,
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
+    onNudge: (Long) -> Unit,
     onPlayheadTick: (Long) -> Unit,
     onPlaybackCompleted: () -> Unit,
     onAddClip: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onSelectTextOverlay: (String) -> Unit,
+    onDragTextOverlay: (String, Float, Float) -> Unit,
+    onSelectOverlayLayer: (String) -> Unit,
+    onDragOverlayLayer: (String, Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val project = state.activeProject
@@ -220,19 +255,23 @@ fun VideoRealtimePreviewPlayer(
         project.textOverlays.filter { it.text.isNotBlank() && state.playheadMs in it.startMs..it.endMs }
     }
 
+    val activeOverlayLayers = remember(project.overlayLayers, state.playheadMs) {
+        project.overlayLayers.filter { state.playheadMs in it.startMs..it.endMs }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF0E1117))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .background(Color(0xFF090B10)),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
+        // Cinema Preview Viewport (takes remaining height dynamically)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(200.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF06080C)),
+                .weight(1f)
+                .background(Color(0xFF06080D))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             val containerW = maxWidth
@@ -240,7 +279,6 @@ fun VideoRealtimePreviewPlayer(
             val targetRatio = project.targetAspectRatio.ratio
             val containerRatio = if (containerH.value > 0f) containerW.value / containerH.value else 16f / 9f
 
-            // Fit target aspect-ratio viewport (16:9 / 9:16 / 1:1) cleanly inside monitor container
             val viewportModifier = if (targetRatio > containerRatio) {
                 Modifier
                     .fillMaxWidth()
@@ -254,32 +292,54 @@ fun VideoRealtimePreviewPlayer(
             if (project.clips.isEmpty()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Movie,
-                        contentDescription = null,
-                        tint = Color(0xFF8D96A8),
-                        modifier = Modifier.size(34.dp)
-                    )
+                    Surface(
+                        color = Color(0xFF171C28),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color(0xFF2B3447)),
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = null,
+                                tint = Color(0xFFFF3B5C),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = "Add video clips to start editing",
+                        text = "Import video clips to start editing",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB5BECB)
+                        color = Color(0xFF9EA8BC)
                     )
-                    OutlinedButton(onClick = onAddClip) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Import Clip")
+                    Button(
+                        onClick = onAddClip,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFF3B5C),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add Media", fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else {
-                // Active Target Aspect Ratio Stage
+                // Active Target Aspect Ratio Stage (Tap anywhere to Play/Pause)
                 BoxWithConstraints(
                     modifier = viewportModifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(Color.Black)
-                        .clipToBounds(),
+                        .border(1.dp, Color(0xFF202635), RoundedCornerShape(6.dp))
+                        .clipToBounds()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTogglePlay
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -308,16 +368,24 @@ fun VideoRealtimePreviewPlayer(
                     }
 
                     // 1. Hardware TextureView Surface (active during real-time playback)
+                    val clipProgressNorm = if (resolved != null && activeClip != null) {
+                        ((state.playheadMs - resolved.clipStartTimelineMs).toFloat() /
+                            activeClip.effectiveDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    val pz = clip?.panZoomPreset ?: PanZoomPreset.NONE
+                    val pzScale = (pz.startScale + (pz.endScale - pz.startScale) * clipProgressNorm) * transitionEffect.scale
+                    val pzPanX = (pz.startPanX + (pz.endPanX - pz.startPanX) * clipProgressNorm) * stageWidthPx
+
                     val transformMod = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             if (clip != null) {
                                 rotationZ = clip.extraRotationDegrees.toFloat()
-                                scaleX = if (clip.flipHorizontal) -1f else 1f
-                                scaleY = if (clip.flipVertical) -1f else 1f
+                                scaleX = (if (clip.flipHorizontal) -1f else 1f) * pzScale
+                                scaleY = (if (clip.flipVertical) -1f else 1f) * pzScale
                             }
                             alpha = transitionEffect.alpha
-                            translationX = transitionEffect.slideNormX * stageWidthPx
+                            translationX = transitionEffect.slideNormX * stageWidthPx + pzPanX
                         }
 
                     AndroidView(
@@ -361,6 +429,15 @@ fun VideoRealtimePreviewPlayer(
                         )
                     }
 
+                    // Dip-to-White transition flash overlay
+                    if (transitionEffect.whiteDipAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White.copy(alpha = transitionEffect.whiteDipAlpha))
+                        )
+                    }
+
                     // Subtle live tint hint over HW surface when a color preset is active during playback
                     if (hwVideoVisible && clip != null && !clip.colorGrade.isIdentity) {
                         val tintColor = previewOverlayTintForGrade(clip)
@@ -373,18 +450,43 @@ fun VideoRealtimePreviewPlayer(
                         }
                     }
 
-                    // 3. Live Unicode Text / Subtitle / Lower Third / Watermark Overlays
+                    // Live Visual FX & Vignette screen-space preview layer
+                    if (clip != null) {
+                        LiveVisualEffectPreviewOverlay(
+                            clip = clip,
+                            timelineMs = state.playheadMs,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    // 3. Live Direct-Draggable PIP Photo & Sticker Layers
+                    activeOverlayLayers.forEach { layer ->
+                        LiveOverlayLayerChip(
+                            layer = layer,
+                            isSelected = layer.id == state.selectedOverlayLayerId,
+                            stageWidthPx = stageWidthPx,
+                            stageHeightPx = stageHeightPx,
+                            onSelect = { onSelectOverlayLayer(layer.id) },
+                            onDrag = { nx, ny -> onDragOverlayLayer(layer.id, nx, ny) }
+                        )
+                    }
+
+                    // 4. Live Direct-Draggable Animated Unicode Text / Subtitle / Lower Third / Watermark Overlays
                     activeTextOverlays.forEach { overlay ->
                         LiveTextOverlayChip(
                             overlay = overlay,
+                            timelineMs = state.playheadMs,
+                            isSelected = overlay.id == state.selectedTextOverlayId,
                             stageWidthPx = stageWidthPx,
-                            stageHeightPx = stageHeightPx
+                            stageHeightPx = stageHeightPx,
+                            onSelect = { onSelectTextOverlay(overlay.id) },
+                            onDrag = { nx, ny -> onDragTextOverlay(overlay.id, nx, ny) }
                         )
                     }
                 }
             }
 
-            // Playback Source Pill (Proxy vs Original + Live indicator)
+            // Playback Source Pill (Proxy vs Original + Live indicator + Active FX badges)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -408,21 +510,27 @@ fun VideoRealtimePreviewPlayer(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
-                if (activeClip != null && (activeClip.safeSpeed != 1f || !activeClip.colorGrade.isIdentity)) {
-                    Surface(
-                        color = Color(0xCC1D1530),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        val parts = buildList {
-                            if (activeClip.safeSpeed != 1f) add("${String.format("%.2f", activeClip.safeSpeed).trimEnd('0').trimEnd('.')}x")
-                            if (!activeClip.colorGrade.isIdentity) add(activeClip.colorGrade.preset.label)
+                if (activeClip != null) {
+                    val badges = buildList {
+                        if (activeClip.safeSpeed != 1f) add("${String.format("%.2f", activeClip.safeSpeed).trimEnd('0').trimEnd('.')}x")
+                        if (activeClip.isReversed) add("REV")
+                        if (!activeClip.colorGrade.isIdentity) add(activeClip.colorGrade.preset.label)
+                        if (activeClip.visualEffect != VideoVisualEffect.NONE) add(activeClip.visualEffect.label)
+                        if (activeClip.panZoomPreset != PanZoomPreset.NONE) add(activeClip.panZoomPreset.label)
+                        if (activeClip.chromaKeyEnabled) add("Chroma")
+                    }
+                    if (badges.isNotEmpty()) {
+                        Surface(
+                            color = Color(0xCC1D1530),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = badges.take(3).joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE0B4FF),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
-                        Text(
-                            text = parts.joinToString(" • "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE0B4FF),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
                     }
                 }
             }
@@ -439,42 +547,291 @@ fun VideoRealtimePreviewPlayer(
             }
         }
 
-        // Transport Controls Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // Pro Filmora / KineMaster Transport Control Strip
+        Surface(
+            color = Color(0xFF10141E),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(
-                onClick = onTogglePlay,
-                enabled = project.clips.isNotEmpty(),
-                modifier = Modifier.testTag("video_play_pause_btn")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                    tint = Color.White
+                // Left: Crisp Tabular Timecode
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = formatPreciseTimecode(state.playheadMs),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "/",
+                        fontSize = 11.sp,
+                        color = Color(0xFF5D677D)
+                    )
+                    Text(
+                        text = formatPreciseTimecode(project.totalDurationMs),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFF8C96AD)
+                    )
+                }
+
+                // Center: Frame Step Back | Big Circular Play/Pause | Frame Step Forward
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { onNudge(-100L) },
+                        enabled = project.clips.isNotEmpty(),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Step back",
+                            tint = if (project.clips.isNotEmpty()) Color(0xFFB8C2D6) else Color(0xFF475066),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onTogglePlay,
+                        enabled = project.clips.isNotEmpty(),
+                        shape = CircleShape,
+                        color = if (state.isPlaying) Color(0xFFFF3B5C) else Color.White,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("video_play_pause_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                tint = if (state.isPlaying) Color.White else Color(0xFF0A0C12),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onNudge(100L) },
+                        enabled = project.clips.isNotEmpty(),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Step forward",
+                            tint = if (project.clips.isNotEmpty()) Color(0xFFB8C2D6) else Color(0xFF475066),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Right: Undo / Redo + Fullscreen Preview Toggle
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    IconButton(
+                        onClick = onUndo,
+                        enabled = state.canUndo,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("video_editor_undo_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = "Undo",
+                            tint = if (state.canUndo) Color.White else Color(0xFF464F64),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRedo,
+                        enabled = state.canRedo,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("video_editor_redo_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = "Redo",
+                            tint = if (state.canRedo) Color.White else Color(0xFF464F64),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleFullscreen,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("video_fullscreen_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen Preview",
+                            tint = Color(0xFFD5DDF0),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatPreciseTimecode(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val totalSec = safe / 1000L
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    val tenth = (safe % 1000L) / 100L
+    return String.format("%02d:%02d.%d", min, sec, tenth)
+}
+
+@Composable
+private fun LiveVisualEffectPreviewOverlay(
+    clip: VideoClip,
+    timelineMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val fx = clip.visualEffect
+    val intensity = clip.effectIntensity.coerceIn(0.1f, 1f)
+    val vignetteStrength = max(
+        clip.colorGrade.vignette.coerceIn(0f, 1f),
+        if (fx == VideoVisualEffect.VIGNETTE_DARK) 0.72f * intensity else 0f
+    )
+
+    if (fx == VideoVisualEffect.NONE && vignetteStrength <= 0.01f) return
+
+    Canvas(modifier = modifier) {
+        when (fx) {
+            VideoVisualEffect.RETRO_VHS -> {
+                var y = 0f
+                val step = max(5f, size.height / 72f)
+                while (y < size.height) {
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.22f * intensity),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1.5f
+                    )
+                    y += step
+                }
+                drawRect(color = Color(0xFFFFC378).copy(alpha = 0.11f * intensity))
+            }
+            VideoVisualEffect.GLITCH_RGB -> {
+                val barY = ((timelineMs / 21L) % size.height.toInt().coerceAtLeast(1)).toFloat()
+                drawRect(color = Color(0xFF00F0FF).copy(alpha = 0.14f * intensity), topLeft = Offset(0f, barY), size = androidx.compose.ui.geometry.Size(size.width, 10f))
+                drawRect(color = Color(0xFFFF2D5F).copy(alpha = 0.10f * intensity), topLeft = Offset(0f, (barY + 26f) % size.height), size = androidx.compose.ui.geometry.Size(size.width, 6f))
+            }
+            VideoVisualEffect.DREAMY_BLOOM -> {
+                drawRect(color = Color(0xFFFFF4E6).copy(alpha = 0.18f * intensity))
+            }
+            VideoVisualEffect.FLASH_BEAT -> {
+                val beatPhase = (timelineMs % 500L) / 500f
+                val flashAlpha = ((1f - beatPhase).pow(3.2f) * 0.55f * intensity).coerceIn(0f, 0.7f)
+                if (flashAlpha > 0.02f) {
+                    drawRect(color = Color.White.copy(alpha = flashAlpha))
+                }
+            }
+            else -> Unit
+        }
+        if (vignetteStrength > 0.01f) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = (0.78f * vignetteStrength).coerceIn(0f, 0.85f))),
+                    radius = max(size.width, size.height) * 0.72f
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveOverlayLayerChip(
+    layer: VideoOverlayLayer,
+    isSelected: Boolean,
+    stageWidthPx: Float,
+    stageHeightPx: Float,
+    onSelect: () -> Unit,
+    onDrag: (Float, Float) -> Unit
+) {
+    val latestLayer by rememberUpdatedState(layer)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val dx = ((layer.posXNorm.coerceIn(0.06f, 0.94f) - 0.5f) * stageWidthPx).roundToInt()
+    val dy = ((layer.posYNorm.coerceIn(0.06f, 0.94f) - 0.5f) * stageHeightPx).roundToInt()
+    val shape = when (layer.cornerShape) {
+        OverlayCornerShape.RECT -> RoundedCornerShape(2.dp)
+        OverlayCornerShape.ROUNDED -> RoundedCornerShape(12.dp)
+        OverlayCornerShape.CIRCLE -> CircleShape
+    }
+
+    val decodedBitmap = remember(layer.imagePath, layer.chromaKeyEnabled, layer.chromaKeyColorArgb, layer.chromaKeyTolerance) {
+        if (layer.kind == OverlayLayerKind.IMAGE && !layer.imagePath.isNullOrBlank() && File(layer.imagePath).exists()) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                val raw = BitmapFactory.decodeFile(layer.imagePath, opts)
+                if (raw != null && layer.chromaKeyEnabled) {
+                    VideoFrameCompositor.applyChromaKey(raw, layer.chromaKeyColorArgb, layer.chromaKeyTolerance)
+                } else raw
+            }.getOrNull()
+        } else null
+    }
+
+    val baseDp = (min(stageWidthPx, stageHeightPx) / 3.2f * layer.scale.coerceIn(0.15f, 1.4f)).coerceIn(32f, 220f).dp
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .offset { IntOffset(dx, dy) }
+            .graphicsLayer {
+                rotationZ = layer.rotationDeg
+                alpha = layer.opacity.coerceIn(0.1f, 1f)
+            }
+            .then(
+                if (isSelected) {
+                    Modifier.border(1.5.dp, Color(0xFF00E5FF), shape)
+                } else Modifier
+            )
+            .clickable(onClick = onSelect)
+            .pointerInput(layer.id, stageWidthPx, stageHeightPx) {
+                detectDragGestures(
+                    onDragStart = { onSelect() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val nx = (latestLayer.posXNorm + dragAmount.x / stageWidthPx).coerceIn(0.06f, 0.94f)
+                        val ny = (latestLayer.posYNorm + dragAmount.y / stageHeightPx).coerceIn(0.06f, 0.94f)
+                        latestOnDrag(nx, ny)
+                    }
                 )
             }
-            Text(
-                text = SmartVideoQualityInspector.formatShortTime(state.playheadMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White
-            )
-            Slider(
-                value = state.playheadMs.toFloat().coerceIn(0f, totalMs.toFloat()),
-                onValueChange = { onSeek(it.toLong()) },
-                valueRange = 0f..totalMs.toFloat(),
-                enabled = project.clips.isNotEmpty(),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("video_timeline_scrubber")
-            )
-            Text(
-                text = SmartVideoQualityInspector.formatShortTime(project.totalDurationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFAEB6C5)
-            )
+    ) {
+        when (layer.kind) {
+            OverlayLayerKind.STICKER -> {
+                Text(
+                    text = layer.stickerGlyph,
+                    fontSize = (28f * layer.scale.coerceIn(0.25f, 1.4f) * 1.4f).coerceIn(18f, 68f).sp,
+                    modifier = Modifier.padding(4.dp)
+                )
+            }
+            OverlayLayerKind.IMAGE -> {
+                if (decodedBitmap != null) {
+                    Image(
+                        bitmap = decodedBitmap.asImageBitmap(),
+                        contentDescription = layer.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(baseDp)
+                            .clip(shape)
+                    )
+                }
+            }
         }
     }
 }
@@ -482,12 +839,48 @@ fun VideoRealtimePreviewPlayer(
 @Composable
 private fun LiveTextOverlayChip(
     overlay: VideoTextOverlay,
+    timelineMs: Long,
+    isSelected: Boolean,
     stageWidthPx: Float,
-    stageHeightPx: Float
+    stageHeightPx: Float,
+    onSelect: () -> Unit,
+    onDrag: (Float, Float) -> Unit
 ) {
+    val latestOverlay by rememberUpdatedState(overlay)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val elapsedMs = (timelineMs - overlay.startMs).coerceAtLeast(0L)
+    val remainingMs = (overlay.endMs - timelineMs).coerceAtLeast(0L)
+    val durMs = overlay.durationMs.coerceAtLeast(300L)
+
+    var animAlpha = 1f
+    var animScale = 1f
+    var animOffsetY = 0f
+    var displayText = overlay.text
+    when (overlay.animation) {
+        TextAnimationType.NONE -> Unit
+        TextAnimationType.FADE_IN -> {
+            animAlpha = min((elapsedMs / 380f).coerceIn(0f, 1f), (remainingMs / 240f).coerceIn(0f, 1f))
+        }
+        TextAnimationType.POP_SCALE -> {
+            val p = (elapsedMs / 340f).coerceIn(0f, 1f)
+            animScale = if (p < 0.7f) 0.55f + (p / 0.7f) * 0.57f else 1.12f - ((p - 0.7f) / 0.3f) * 0.12f
+            animAlpha = (elapsedMs / 180f).coerceIn(0f, 1f)
+        }
+        TextAnimationType.SLIDE_UP -> {
+            val p = (elapsedMs / 380f).coerceIn(0f, 1f)
+            val ease = 1f - (1f - p).pow(3)
+            animOffsetY = (1f - ease) * 32f
+            animAlpha = ease
+        }
+        TextAnimationType.TYPEWRITER -> {
+            val frac = (elapsedMs / (durMs * 0.65f).coerceAtLeast(300f)).coerceIn(0f, 1f)
+            displayText = overlay.text.take(max(1, (overlay.text.length * frac).roundToInt()))
+        }
+    }
+
     val dx = ((overlay.posXNorm.coerceIn(0.08f, 0.92f) - 0.5f) * stageWidthPx).roundToInt()
-    val dy = ((overlay.posYNorm.coerceIn(0.08f, 0.92f) - 0.5f) * stageHeightPx).roundToInt()
-    val scaledSp = (overlay.fontSizeSp * 0.62f).coerceIn(10f, 24f).sp
+    val dy = ((overlay.posYNorm.coerceIn(0.08f, 0.92f) - 0.5f) * stageHeightPx + animOffsetY).roundToInt()
+    val scaledSp = (overlay.fontSizeSp * 0.65f).coerceIn(11f, 26f).sp
     val bgColor = if (overlay.style == TextOverlayStyle.WATERMARK) {
         Color.Transparent
     } else {
@@ -497,12 +890,38 @@ private fun LiveTextOverlayChip(
     Box(
         modifier = Modifier
             .offset { IntOffset(dx, dy) }
+            .graphicsLayer {
+                alpha = animAlpha
+                scaleX = animScale
+                scaleY = animScale
+            }
             .clip(RoundedCornerShape(if (overlay.style == TextOverlayStyle.LOWER_THIRD) 4.dp else 8.dp))
             .background(bgColor)
+            .then(
+                if (isSelected) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = Color(0xFFFFC107),
+                        shape = RoundedCornerShape(if (overlay.style == TextOverlayStyle.LOWER_THIRD) 4.dp else 8.dp)
+                    )
+                } else Modifier
+            )
+            .clickable(onClick = onSelect)
+            .pointerInput(overlay.id, stageWidthPx, stageHeightPx) {
+                detectDragGestures(
+                    onDragStart = { onSelect() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val nx = (latestOverlay.posXNorm + dragAmount.x / stageWidthPx).coerceIn(0.08f, 0.92f)
+                        val ny = (latestOverlay.posYNorm + dragAmount.y / stageHeightPx).coerceIn(0.08f, 0.92f)
+                        latestOnDrag(nx, ny)
+                    }
+                )
+            }
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(
-            text = overlay.text,
+            text = displayText,
             color = Color(overlay.textColorArgb),
             fontSize = scaledSp,
             fontWeight = when (overlay.style) {
@@ -529,7 +948,9 @@ private data class ClipTimelineSpan(
 
 private data class LiveTransitionEffect(
     val alpha: Float = 1f,
-    val slideNormX: Float = 0f
+    val slideNormX: Float = 0f,
+    val scale: Float = 1f,
+    val whiteDipAlpha: Float = 0f
 )
 
 private fun resolveClipSpanAtTimelineMs(project: VideoProject, timelineMs: Long): ClipTimelineSpan? {
@@ -539,8 +960,12 @@ private fun resolveClipSpanAtTimelineMs(project: VideoProject, timelineMs: Long)
         val end = cursor + clip.effectiveDurationMs
         if (timelineMs <= end || idx == project.clips.lastIndex) {
             val localTl = (timelineMs - cursor).coerceIn(0L, clip.effectiveDurationMs)
-            val srcOffset = (clip.trimStartMs + (localTl * clip.safeSpeed).toLong())
-                .coerceIn(clip.trimStartMs, clip.trimEndMs)
+            val scaledDelta = (localTl * clip.safeSpeed).toLong()
+            val srcOffset = if (clip.isReversed) {
+                (clip.trimEndMs - scaledDelta).coerceIn(clip.trimStartMs, clip.trimEndMs)
+            } else {
+                (clip.trimStartMs + scaledDelta).coerceIn(clip.trimStartMs, clip.trimEndMs)
+            }
             return ClipTimelineSpan(
                 clip = clip,
                 clipIndex = idx,
@@ -568,7 +993,10 @@ private fun computeLiveTransition(
     val frac = (1f - remaining.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
     return when (span.clip.transitionOut) {
         VideoTransitionType.CROSSFADE, VideoTransitionType.DIP_BLACK -> LiveTransitionEffect(alpha = (1f - frac).coerceIn(0.05f, 1f))
-        VideoTransitionType.SLIDE_LEFT -> LiveTransitionEffect(slideNormX = -frac)
+        VideoTransitionType.DIP_WHITE -> LiveTransitionEffect(whiteDipAlpha = frac.coerceIn(0f, 0.92f))
+        VideoTransitionType.SLIDE_LEFT, VideoTransitionType.WIPE_LEFT -> LiveTransitionEffect(slideNormX = -frac)
+        VideoTransitionType.SLIDE_RIGHT -> LiveTransitionEffect(slideNormX = frac)
+        VideoTransitionType.ZOOM_IN -> LiveTransitionEffect(alpha = (1f - frac * 0.7f).coerceIn(0.2f, 1f), scale = 1f + frac * 0.35f)
         VideoTransitionType.NONE -> LiveTransitionEffect()
     }
 }
@@ -578,11 +1006,14 @@ private fun previewOverlayTintForGrade(clip: VideoClip): Color {
     return when {
         g.temperature > 0.15f -> Color(0xFFFF8C3A).copy(alpha = (g.temperature * 0.16f).coerceIn(0f, 0.22f))
         g.temperature < -0.15f -> Color(0xFF3A8BFF).copy(alpha = (-g.temperature * 0.16f).coerceIn(0f, 0.22f))
-        g.preset.name == "WARM_SUNSET" -> Color(0x28FF7E29)
-        g.preset.name == "COOL_BLUE" -> Color(0x262B85FF)
-        g.preset.name == "CINEMATIC" -> Color(0x1E0D3B5E)
-        g.preset.name == "VINTAGE_FILM" -> Color(0x24C49654)
-        g.preset.name == "NOIR_BW" -> Color(0x36141414)
+        g.preset == VideoFilterPreset.WARM_SUNSET -> Color(0x28FF7E29)
+        g.preset == VideoFilterPreset.COOL_BLUE -> Color(0x262B85FF)
+        g.preset == VideoFilterPreset.CINEMATIC -> Color(0x1E0D3B5E)
+        g.preset == VideoFilterPreset.VINTAGE_FILM -> Color(0x24C49654)
+        g.preset == VideoFilterPreset.NOIR_BW -> Color(0x36141414)
+        g.preset == VideoFilterPreset.TEAL_ORANGE -> Color(0x2400A8B5)
+        g.preset == VideoFilterPreset.GOLDEN_HOUR -> Color(0x2AFFB703)
+        g.preset == VideoFilterPreset.CYBER_NEON -> Color(0x28D946EF)
         else -> Color.Transparent
     }
 }

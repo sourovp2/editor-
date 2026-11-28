@@ -5,6 +5,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.videostudio.ai.AiColorMatchResult
+import com.example.videostudio.ai.AiDirectorPlan
+import com.example.videostudio.ai.AiGeneratedCaption
+import com.example.videostudio.ai.AiViralScript
+import com.example.videostudio.ai.VideoAiStudioService
 import com.example.videostudio.audio.VideoAudioEngine
 import com.example.videostudio.export.VideoTimelineExporter
 import com.example.videostudio.inspector.SmartVideoQualityInspector
@@ -16,6 +21,9 @@ import com.example.videostudio.model.DeviceRuntimeMetrics
 import com.example.videostudio.model.ExportBitratePreset
 import com.example.videostudio.model.ExportJobStatus
 import com.example.videostudio.model.ExportProfile
+import com.example.videostudio.model.OverlayCornerShape
+import com.example.videostudio.model.OverlayLayerKind
+import com.example.videostudio.model.PanZoomPreset
 import com.example.videostudio.model.PreviewQuality
 import com.example.videostudio.model.ProxyJobStatus
 import com.example.videostudio.model.ProxyResolution
@@ -24,18 +32,22 @@ import com.example.videostudio.model.QualityIssueReportItem
 import com.example.videostudio.model.QualityRepairKind
 import com.example.videostudio.model.QualityScanStatus
 import com.example.videostudio.model.TargetAspectRatio
+import com.example.videostudio.model.TextAnimationType
 import com.example.videostudio.model.TextOverlayStyle
 import com.example.videostudio.model.VideoAudioOverlay
 import com.example.videostudio.model.VideoClip
 import com.example.videostudio.model.VideoColorGrade
+import com.example.videostudio.model.VideoOverlayLayer
 import com.example.videostudio.model.VideoProject
 import com.example.videostudio.model.VideoProjectSummary
 import com.example.videostudio.model.VideoTextOverlay
 import com.example.videostudio.model.VideoTransitionType
+import com.example.videostudio.model.VideoVisualEffect
 import com.example.videostudio.model.VideoWorkspaceTab
 import com.example.videostudio.model.VoiceoverRecorderStatus
 import com.example.videostudio.proxy.SmartProxyPerformanceEngine
 import com.example.videostudio.storage.VideoProjectStore
+import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,11 +65,36 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+data class AiChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val isUser: Boolean,
+    val text: String
+)
+
+data class VideoAiStudioUiState(
+    val isRunningDirector: Boolean = false,
+    val directorPlan: AiDirectorPlan? = null,
+    val directorError: String? = null,
+    val isRunningCaptions: Boolean = false,
+    val generatedCaptions: List<AiGeneratedCaption> = emptyList(),
+    val captionsError: String? = null,
+    val isRunningScript: Boolean = false,
+    val viralScript: AiViralScript? = null,
+    val scriptError: String? = null,
+    val isRunningColorMatch: Boolean = false,
+    val colorMatchResult: AiColorMatchResult? = null,
+    val colorMatchError: String? = null,
+    val isStreamingChat: Boolean = false,
+    val chatMessages: List<AiChatMessage> = emptyList(),
+    val chatError: String? = null
+)
+
 data class VideoStudioUiState(
     val savedProjects: List<VideoProjectSummary> = emptyList(),
     val recoveryProject: VideoProject? = null,
     val activeProject: VideoProject = VideoProject(),
     val selectedClipId: String? = null,
+    val selectedOverlayLayerId: String? = null,
     val selectedTextOverlayId: String? = null,
     val activeTab: VideoWorkspaceTab = VideoWorkspaceTab.TIMELINE,
     val playheadMs: Long = 0L,
@@ -74,17 +111,20 @@ data class VideoStudioUiState(
     val inspectionReport: QualityInspectionReport? = null,
     val exportJobStatus: ExportJobStatus = ExportJobStatus(),
     val voiceoverStatus: VoiceoverRecorderStatus = VoiceoverRecorderStatus(),
+    val aiState: VideoAiStudioUiState = VideoAiStudioUiState(),
     val relinkTargetClipId: String? = null
 )
 
 class VideoStudioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = VideoProjectStore(File(application.filesDir, "videostudio"))
+    private val overlaysDir = File(application.filesDir, "videostudio/overlays").apply { mkdirs() }
     private val mediaProbe = VideoMediaProbe(application)
     private val proxyEngine = SmartProxyPerformanceEngine(application, mediaProbe)
     private val qualityInspector = SmartVideoQualityInspector(mediaProbe)
     private val audioEngine = VideoAudioEngine(application)
     private val exporter = VideoTimelineExporter(application)
+    private val aiService = VideoAiStudioService()
 
     private val _uiState = MutableStateFlow(VideoStudioUiState())
     val uiState: StateFlow<VideoStudioUiState> = _uiState.asStateFlow()
@@ -100,6 +140,7 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private var proxyJob: Job? = null
     private var qualityJob: Job? = null
     private var exportJob: Job? = null
+    private var aiJob: Job? = null
 
     init {
         refreshDashboard()
@@ -127,13 +168,18 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun createNewProject(name: String = "Video Project ${System.currentTimeMillis() % 1000}", onReady: () -> Unit) {
+    fun createNewProject(
+        name: String = "Video Project ${System.currentTimeMillis() % 1000}",
+        targetAspectRatio: TargetAspectRatio = TargetAspectRatio.RATIO_16_9,
+        onReady: () -> Unit
+    ) {
         stopPlayback()
         undoStack.clear()
         redoStack.clear()
         val metrics = proxyEngine.readDeviceRuntimeMetrics()
         val fresh = VideoProject(
             name = name,
+            targetAspectRatio = targetAspectRatio,
             preferredProxyResolution = metrics.tier.defaultProxyResolution
         )
         _uiState.update {
@@ -301,11 +347,24 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         seekTo(offset)
     }
 
+    fun selectClipInPlace(clipId: String) {
+        _uiState.update { it.copy(selectedClipId = clipId) }
+    }
+
+    fun deselectClip() {
+        _uiState.update { it.copy(selectedClipId = null) }
+    }
+
     fun seekTo(timelineMs: Long) {
         val maxMs = _uiState.value.activeProject.totalDurationMs.coerceAtLeast(0L)
         val clamped = timelineMs.coerceIn(0L, maxMs)
         _uiState.update { it.copy(playheadMs = clamped) }
         loadPreviewForPlayhead(clamped)
+    }
+
+    fun nudgePlayhead(deltaMs: Long) {
+        stopPlayback()
+        seekTo(_uiState.value.playheadMs + deltaMs)
     }
 
     fun togglePlayback() {
@@ -442,6 +501,69 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun toggleMuteAllClips() {
+        val clips = _uiState.value.activeProject.clips
+        if (clips.isEmpty()) return
+        val anyUnmuted = clips.any { !it.isMuted }
+        mutateProject(if (anyUnmuted) "Muted original video audio" else "Unmuted original video audio") { proj ->
+            proj.copy(clips = proj.clips.map { it.copy(isMuted = anyUnmuted) })
+        }
+    }
+
+    fun duplicateClip(clipId: String) {
+        val clips = _uiState.value.activeProject.clips
+        val idx = clips.indexOfFirst { it.id == clipId }
+        if (idx < 0) return
+        val src = clips[idx]
+        val clone = src.copy(
+            id = UUID.randomUUID().toString(),
+            displayName = "${src.displayName} (Copy)"
+        )
+        mutateProject("Duplicated clip") { proj ->
+            val list = proj.clips.toMutableList()
+            list.add((idx + 1).coerceAtMost(list.size), clone)
+            proj.copy(clips = list)
+        }
+        _uiState.update { it.copy(selectedClipId = clone.id) }
+    }
+
+    fun trimClipLeftToPlayhead() {
+        val project = _uiState.value.activeProject
+        val resolved = resolveClipAtTimelineMs(project, _uiState.value.playheadMs) ?: return
+        val (clip, sourceOffsetMs) = resolved
+        if (sourceOffsetMs <= clip.trimStartMs + 50L || clip.trimEndMs - sourceOffsetMs < 250L) {
+            _events.tryEmit("Move playhead inside the clip to trim left.")
+            return
+        }
+        val clipStartTl = computeClipTimelineStartMs(project, clip.id)
+        trimClip(clip.id, sourceOffsetMs, clip.trimEndMs)
+        seekTo(clipStartTl)
+        _events.tryEmit("Trimmed left of playhead")
+    }
+
+    fun trimClipRightToPlayhead() {
+        val project = _uiState.value.activeProject
+        val resolved = resolveClipAtTimelineMs(project, _uiState.value.playheadMs) ?: return
+        val (clip, sourceOffsetMs) = resolved
+        if (sourceOffsetMs >= clip.trimEndMs - 50L || sourceOffsetMs - clip.trimStartMs < 250L) {
+            _events.tryEmit("Move playhead inside the clip to trim right.")
+            return
+        }
+        trimClip(clip.id, clip.trimStartMs, sourceOffsetMs)
+        _events.tryEmit("Trimmed right of playhead")
+    }
+
+    fun updateTextOverlayPosition(overlayId: String, posXNorm: Float, posYNorm: Float) {
+        val clampedX = posXNorm.coerceIn(0.08f, 0.92f)
+        val clampedY = posYNorm.coerceIn(0.08f, 0.92f)
+        _uiState.update { state ->
+            val updated = state.activeProject.textOverlays.map {
+                if (it.id == overlayId) it.copy(posXNorm = clampedX, posYNorm = clampedY) else it
+            }
+            state.copy(activeProject = state.activeProject.copy(textOverlays = updated))
+        }
+    }
+
     fun setClipGainDb(clipId: String, gainDb: Float) {
         mutateProject(null) { proj ->
             proj.copy(clips = proj.clips.map { if (it.id == clipId) it.copy(audioGainDb = gainDb.coerceIn(-18f, 12f)) else it })
@@ -521,6 +643,472 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
     fun updateClipColorGrade(clipId: String, grade: VideoColorGrade) {
         mutateProject(null) { proj ->
             proj.copy(clips = proj.clips.map { if (it.id == clipId) it.copy(colorGrade = grade) else it })
+        }
+    }
+
+    // =========================================================================
+    // KINEMASTER & FILMORA PRO FX: VISUAL FX, PAN & ZOOM, CHROMA KEY, REVERSE, FREEZE, PIP & STICKERS
+    // =========================================================================
+
+    fun setClipVisualEffect(clipId: String, effect: VideoVisualEffect, intensity: Float) {
+        val safe = intensity.coerceIn(0.1f, 1f)
+        mutateProject(null) { proj ->
+            proj.copy(
+                clips = proj.clips.map {
+                    if (it.id == clipId) it.copy(visualEffect = effect, effectIntensity = safe) else it
+                }
+            )
+        }
+    }
+
+    fun setClipPanZoom(clipId: String, preset: PanZoomPreset) {
+        mutateProject(null) { proj ->
+            proj.copy(clips = proj.clips.map { if (it.id == clipId) it.copy(panZoomPreset = preset) else it })
+        }
+    }
+
+    fun setClipChromaKey(clipId: String, enabled: Boolean, colorArgb: Int, tolerance: Float) {
+        val safeTol = tolerance.coerceIn(0.08f, 0.85f)
+        mutateProject(null) { proj ->
+            proj.copy(
+                clips = proj.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(
+                            chromaKeyEnabled = enabled,
+                            chromaKeyColorArgb = colorArgb,
+                            chromaKeyTolerance = safeTol
+                        )
+                    } else it
+                }
+            )
+        }
+    }
+
+    fun toggleClipReverse(clipId: String) {
+        var nowReversed = false
+        mutateProject(null) { proj ->
+            proj.copy(
+                clips = proj.clips.map {
+                    if (it.id == clipId) {
+                        nowReversed = !it.isReversed
+                        it.copy(isReversed = nowReversed)
+                    } else it
+                }
+            )
+        }
+        loadPreviewForPlayhead(_uiState.value.playheadMs)
+        _events.tryEmit(if (nowReversed) "Reverse playback enabled (bakes into MP4 export)." else "Normal playback restored.")
+    }
+
+    fun insertFreezeFrameAtPlayhead() {
+        val project = _uiState.value.activeProject
+        val playhead = _uiState.value.playheadMs
+        val resolved = resolveClipAtTimelineMs(project, playhead) ?: run {
+            _events.tryEmit("Add a video clip before creating a Freeze Frame.")
+            return
+        }
+        val (clip, offsetMs) = resolved
+        viewModelScope.launch(Dispatchers.IO) {
+            val bmp = mediaProbe.loadPreviewFrame(
+                mediaPath = clip.originalPath,
+                offsetMs = offsetMs,
+                maxWidth = 1080
+            ) ?: run {
+                _events.tryEmit("Could not capture current frame for Freeze Frame.")
+                return@launch
+            }
+            val freezeFile = File(overlaysDir, "freeze_${System.currentTimeMillis()}.png")
+            runCatching {
+                FileOutputStream(freezeFile).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+            }.onSuccess {
+                val total = project.totalDurationMs.coerceAtLeast(2500L)
+                val layer = VideoOverlayLayer(
+                    kind = OverlayLayerKind.IMAGE,
+                    label = "Freeze ${SmartVideoQualityInspector.formatShortTime(playhead)}",
+                    imagePath = freezeFile.absolutePath,
+                    startMs = playhead.coerceIn(0L, (total - 300L).coerceAtLeast(0L)),
+                    durationMs = 2500L.coerceAtMost(total),
+                    posXNorm = 0.5f,
+                    posYNorm = 0.5f,
+                    scale = 1.0f,
+                    cornerShape = OverlayCornerShape.RECT
+                )
+                withContext(Dispatchers.Main) {
+                    mutateProject("Inserted 2.5s Freeze Frame at ${SmartVideoQualityInspector.formatShortTime(playhead)}") { proj ->
+                        proj.copy(overlayLayers = proj.overlayLayers + layer)
+                    }
+                    _uiState.update { it.copy(selectedOverlayLayerId = layer.id) }
+                }
+            }.onFailure { err ->
+                _events.tryEmit("Freeze frame failed: ${err.message}")
+            }
+        }
+    }
+
+    fun importPipImageOverlay(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dest = File(overlaysDir, "pip_${UUID.randomUUID()}.png")
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output, bufferSize = 32 * 1024) }
+                } ?: error("Cannot read selected image.")
+                dest
+            }.onSuccess { dest ->
+                val playhead = _uiState.value.playheadMs
+                val total = _uiState.value.activeProject.totalDurationMs.coerceAtLeast(3000L)
+                val layer = VideoOverlayLayer(
+                    kind = OverlayLayerKind.IMAGE,
+                    label = "PIP Photo",
+                    imagePath = dest.absolutePath,
+                    startMs = playhead.coerceIn(0L, (total - 500L).coerceAtLeast(0L)),
+                    durationMs = 4000L.coerceAtMost(total),
+                    posXNorm = 0.72f,
+                    posYNorm = 0.28f,
+                    scale = 0.44f,
+                    cornerShape = OverlayCornerShape.ROUNDED
+                )
+                withContext(Dispatchers.Main) {
+                    mutateProject("Added PIP Photo layer (drag on preview to move)") { proj ->
+                        proj.copy(overlayLayers = proj.overlayLayers + layer)
+                    }
+                    _uiState.update { it.copy(selectedOverlayLayerId = layer.id) }
+                }
+            }.onFailure { err ->
+                _events.tryEmit("PIP photo import failed: ${err.message}")
+            }
+        }
+    }
+
+    fun addStickerOverlay(glyph: String, label: String) {
+        val playhead = _uiState.value.playheadMs
+        val total = _uiState.value.activeProject.totalDurationMs.coerceAtLeast(3000L)
+        val layer = VideoOverlayLayer(
+            kind = OverlayLayerKind.STICKER,
+            label = label,
+            stickerGlyph = glyph,
+            startMs = playhead.coerceIn(0L, (total - 500L).coerceAtLeast(0L)),
+            durationMs = 3500L.coerceAtMost(total),
+            posXNorm = 0.5f,
+            posYNorm = 0.35f,
+            scale = 0.46f
+        )
+        mutateProject("Added $label sticker") { proj ->
+            proj.copy(overlayLayers = proj.overlayLayers + layer)
+        }
+        _uiState.update { it.copy(selectedOverlayLayerId = layer.id) }
+    }
+
+    fun selectOverlayLayer(id: String) {
+        _uiState.update { it.copy(selectedOverlayLayerId = id) }
+    }
+
+    fun updateOverlayLayer(updated: VideoOverlayLayer) {
+        mutateProject(null) { proj ->
+            proj.copy(overlayLayers = proj.overlayLayers.map { if (it.id == updated.id) updated else it })
+        }
+    }
+
+    fun updateOverlayLayerPosition(layerId: String, posXNorm: Float, posYNorm: Float) {
+        val cx = posXNorm.coerceIn(0.06f, 0.94f)
+        val cy = posYNorm.coerceIn(0.06f, 0.94f)
+        _uiState.update { state ->
+            val updated = state.activeProject.overlayLayers.map {
+                if (it.id == layerId) it.copy(posXNorm = cx, posYNorm = cy) else it
+            }
+            state.copy(activeProject = state.activeProject.copy(overlayLayers = updated))
+        }
+    }
+
+    fun deleteOverlayLayer(id: String) {
+        mutateProject("Removed overlay layer") { proj ->
+            proj.copy(overlayLayers = proj.overlayLayers.filterNot { it.id == id })
+        }
+        val remaining = _uiState.value.activeProject.overlayLayers
+        _uiState.update { it.copy(selectedOverlayLayerId = remaining.firstOrNull()?.id) }
+    }
+
+    // =========================================================================
+    // DEDICATED GEMINI AI VIDEO STUDIO (FIREBASE AI LOGIC)
+    // =========================================================================
+
+    private suspend fun extractSampleKeyframesForAi(project: VideoProject, maxFrames: Int = 3): List<Bitmap> =
+        withContext(Dispatchers.IO) {
+            val total = project.totalDurationMs
+            if (project.clips.isEmpty() || total <= 0L) return@withContext emptyList()
+            val sampleTimes = if (maxFrames == 1) {
+                listOf(_uiState.value.playheadMs.coerceIn(0L, total))
+            } else {
+                listOf(total / 6L, total / 2L, (total * 5L) / 6L).distinct().take(maxFrames)
+            }
+            sampleTimes.mapNotNull { tlMs ->
+                val resolved = resolveClipAtTimelineMs(project, tlMs) ?: return@mapNotNull null
+                mediaProbe.loadPreviewFrame(
+                    mediaPath = resolved.first.activePlaybackPath(preferProxy = true),
+                    offsetMs = resolved.second,
+                    maxWidth = 480
+                )
+            }
+        }
+
+    fun runAiDirector(goal: String) {
+        val project = _uiState.value.activeProject
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(aiState = it.aiState.copy(isRunningDirector = true, directorError = null))
+            }
+            val frames = extractSampleKeyframesForAi(project, maxFrames = 3)
+            try {
+                val plan = aiService.analyzeAndDirectVideo(project, frames, goal)
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningDirector = false, directorPlan = plan, directorError = null))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningDirector = false, directorError = e.message ?: "AI Director failed."))
+                }
+            } finally {
+                frames.forEach { runCatching { it.recycle() } }
+            }
+        }
+    }
+
+    fun applyAiDirectorPlan() {
+        val plan = _uiState.value.aiState.directorPlan ?: return
+        val total = _uiState.value.activeProject.totalDurationMs.coerceAtLeast(3000L)
+        mutateProject("Applied AI Director look to timeline!") { proj ->
+            val updatedClips = proj.clips.mapIndexed { idx, clip ->
+                clip.copy(
+                    colorGrade = clip.colorGrade.copy(preset = plan.recommendedFilter),
+                    visualEffect = plan.recommendedVisualEffect,
+                    panZoomPreset = plan.recommendedPanZoom,
+                    transitionOut = if (idx < proj.clips.lastIndex) plan.recommendedTransition else clip.transitionOut
+                )
+            }
+            val addedTexts = buildList {
+                if (plan.hookTitle.isNotBlank()) {
+                    add(
+                        VideoTextOverlay(
+                            text = plan.hookTitle,
+                            style = TextOverlayStyle.TITLE,
+                            animation = TextAnimationType.POP_SCALE,
+                            startMs = 0L,
+                            durationMs = 2800L.coerceAtMost(total),
+                            posXNorm = 0.5f,
+                            posYNorm = 0.24f,
+                            fontSizeSp = 24f,
+                            textColorArgb = 0xFFFFD54F.toInt(),
+                            bgColorArgb = 0xAA0A0E17.toInt()
+                        )
+                    )
+                }
+                if (plan.outroCta.isNotBlank() && total >= 3500L) {
+                    val ctaDur = 2400L.coerceAtMost(total / 2)
+                    add(
+                        VideoTextOverlay(
+                            text = plan.outroCta,
+                            style = TextOverlayStyle.LOWER_THIRD,
+                            animation = TextAnimationType.SLIDE_UP,
+                            startMs = (total - ctaDur).coerceAtLeast(0L),
+                            durationMs = ctaDur,
+                            posXNorm = 0.5f,
+                            posYNorm = 0.80f,
+                            fontSizeSp = 18f,
+                            textColorArgb = 0xFFFFFFFF.toInt(),
+                            bgColorArgb = 0xCC7B2CBF.toInt()
+                        )
+                    )
+                }
+            }
+            proj.copy(
+                targetAspectRatio = plan.recommendedAspectRatio,
+                clips = updatedClips,
+                textOverlays = proj.textOverlays + addedTexts
+            )
+        }
+    }
+
+    fun runAiCaptions(languageLabel: String, topicHint: String) {
+        val project = _uiState.value.activeProject
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(aiState = it.aiState.copy(isRunningCaptions = true, captionsError = null))
+            }
+            val frames = extractSampleKeyframesForAi(project, maxFrames = 3)
+            try {
+                val captions = aiService.generateTimedCaptions(project, frames, languageLabel, topicHint)
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningCaptions = false, generatedCaptions = captions, captionsError = null))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningCaptions = false, captionsError = e.message ?: "AI Captions failed."))
+                }
+            } finally {
+                frames.forEach { runCatching { it.recycle() } }
+            }
+        }
+    }
+
+    fun applyAiCaptionsToTimeline() {
+        val caps = _uiState.value.aiState.generatedCaptions
+        if (caps.isEmpty()) return
+        val overlays = caps.map { c ->
+            VideoTextOverlay(
+                text = c.text,
+                style = TextOverlayStyle.SUBTITLE,
+                animation = c.animation,
+                startMs = c.startMs,
+                durationMs = c.durationMs,
+                posXNorm = 0.5f,
+                posYNorm = 0.84f,
+                fontSizeSp = 18f,
+                textColorArgb = 0xFFFFFFFF.toInt(),
+                bgColorArgb = 0xB8090C12.toInt()
+            )
+        }
+        mutateProject("Added ${overlays.size} AI timed subtitles to timeline!") { proj ->
+            proj.copy(textOverlays = proj.textOverlays + overlays)
+        }
+        _uiState.update { it.copy(selectedTextOverlayId = overlays.first().id) }
+    }
+
+    fun runAiScript(topic: String, languageLabel: String) {
+        val aspect = _uiState.value.activeProject.targetAspectRatio
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(aiState = it.aiState.copy(isRunningScript = true, scriptError = null))
+            }
+            try {
+                val script = aiService.generateViralScriptAndHook(topic, languageLabel, aspect)
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningScript = false, viralScript = script, scriptError = null))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningScript = false, scriptError = e.message ?: "AI Script failed."))
+                }
+            }
+        }
+    }
+
+    fun applyAiHookToTimeline() {
+        val script = _uiState.value.aiState.viralScript ?: return
+        val total = _uiState.value.activeProject.totalDurationMs.coerceAtLeast(3000L)
+        val hookOverlay = VideoTextOverlay(
+            text = script.hookLine,
+            style = TextOverlayStyle.TITLE,
+            animation = TextAnimationType.POP_SCALE,
+            startMs = 0L,
+            durationMs = 3000L.coerceAtMost(total),
+            posXNorm = 0.5f,
+            posYNorm = 0.24f,
+            fontSizeSp = 24f,
+            textColorArgb = 0xFFFFD54F.toInt(),
+            bgColorArgb = 0xB811151E.toInt()
+        )
+        mutateProject("Added AI Hook Title to timeline!") { proj ->
+            proj.copy(textOverlays = proj.textOverlays + hookOverlay)
+        }
+        _uiState.update { it.copy(selectedTextOverlayId = hookOverlay.id) }
+    }
+
+    fun runAiColorMatch(moodPrompt: String) {
+        val project = _uiState.value.activeProject
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(aiState = it.aiState.copy(isRunningColorMatch = true, colorMatchError = null))
+            }
+            val frames = extractSampleKeyframesForAi(project, maxFrames = 1)
+            try {
+                val res = aiService.matchColorMood(frames.firstOrNull(), moodPrompt)
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningColorMatch = false, colorMatchResult = res, colorMatchError = null))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(aiState = it.aiState.copy(isRunningColorMatch = false, colorMatchError = e.message ?: "AI Color Match failed."))
+                }
+            } finally {
+                frames.forEach { runCatching { it.recycle() } }
+            }
+        }
+    }
+
+    fun applyAiColorMatch() {
+        val res = _uiState.value.aiState.colorMatchResult ?: return
+        val clips = _uiState.value.activeProject.clips
+        if (clips.isEmpty()) {
+            _events.tryEmit("Import a video clip first to apply AI Color Grade.")
+            return
+        }
+        val targetId = _uiState.value.selectedClipId ?: clips.first().id
+        mutateProject("Applied '${res.lookName}' AI Color Grade!") { proj ->
+            proj.copy(
+                clips = proj.clips.map {
+                    if (it.id == targetId) {
+                        it.copy(colorGrade = res.colorGrade, visualEffect = res.visualEffect)
+                    } else it
+                }
+            )
+        }
+    }
+
+    fun askAiAssistant(question: String) {
+        val project = _uiState.value.activeProject
+        val userMsg = AiChatMessage(isUser = true, text = question)
+        val assistantMsgId = UUID.randomUUID().toString()
+        val assistantPlaceholder = AiChatMessage(id = assistantMsgId, isUser = false, text = "")
+
+        _uiState.update {
+            it.copy(
+                aiState = it.aiState.copy(
+                    isStreamingChat = true,
+                    chatError = null,
+                    chatMessages = it.aiState.chatMessages + userMsg + assistantPlaceholder
+                )
+            )
+        }
+
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            try {
+                aiService.streamEditingAdvice(project, question).collect { partial ->
+                    _uiState.update { state ->
+                        val updated = state.aiState.chatMessages.map { msg ->
+                            if (msg.id == assistantMsgId) msg.copy(text = partial) else msg
+                        }
+                        state.copy(aiState = state.aiState.copy(chatMessages = updated))
+                    }
+                }
+                _uiState.update { it.copy(aiState = it.aiState.copy(isStreamingChat = false)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { state ->
+                    val cleaned = state.aiState.chatMessages.filterNot { it.id == assistantMsgId && it.text.isBlank() }
+                    state.copy(
+                        aiState = state.aiState.copy(
+                            isStreamingChat = false,
+                            chatMessages = cleaned,
+                            chatError = e.message ?: "AI Assistant error."
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -1176,6 +1764,7 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         proxyJob?.cancel()
         qualityJob?.cancel()
         exportJob?.cancel()
+        aiJob?.cancel()
     }
 
     companion object {
@@ -1195,8 +1784,12 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 val end = cursor + clip.effectiveDurationMs
                 if (timelineMs <= end || clip == project.clips.last()) {
                     val localOffset = (timelineMs - cursor).coerceIn(0L, clip.effectiveDurationMs)
-                    val sourceOffset = (clip.trimStartMs + (localOffset * clip.safeSpeed).toLong())
-                        .coerceIn(clip.trimStartMs, clip.trimEndMs)
+                    val scaledDelta = (localOffset * clip.safeSpeed).toLong()
+                    val sourceOffset = if (clip.isReversed) {
+                        (clip.trimEndMs - scaledDelta).coerceIn(clip.trimStartMs, clip.trimEndMs)
+                    } else {
+                        (clip.trimStartMs + scaledDelta).coerceIn(clip.trimStartMs, clip.trimEndMs)
+                    }
                     return Pair(clip, sourceOffset)
                 }
                 cursor = end

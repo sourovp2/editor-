@@ -227,8 +227,14 @@ class VideoTimelineExporter(private val context: Context) {
                     }
 
                     val localTimelineMs = (timelineMs - clipStartTl).coerceAtLeast(0L)
-                    val sourceOffsetMs = (clip.trimStartMs + (localTimelineMs * clip.safeSpeed).toLong())
-                        .coerceIn(clip.trimStartMs, clip.trimEndMs)
+                    val clipProgressNorm = (localTimelineMs.toFloat() / clip.effectiveDurationMs.coerceAtLeast(1L).toFloat())
+                        .coerceIn(0f, 1f)
+                    val scaledDeltaMs = (localTimelineMs * clip.safeSpeed).toLong()
+                    val sourceOffsetMs = if (clip.isReversed) {
+                        (clip.trimEndMs - scaledDeltaMs).coerceIn(clip.trimStartMs, clip.trimEndMs)
+                    } else {
+                        (clip.trimStartMs + scaledDeltaMs).coerceIn(clip.trimStartMs, clip.trimEndMs)
+                    }
 
                     val frameBmp = extractScaledFrame(activeRetriever!!, sourceOffsetMs, outW, outH)
 
@@ -247,6 +253,7 @@ class VideoTimelineExporter(private val context: Context) {
                     try {
                         canvas.drawColor(Color.BLACK)
                         if (frameBmp != null) {
+                            val nextClip = if (inTransition) spans[spanIdx + 1].first else null
                             when {
                                 !inTransition -> {
                                     VideoFrameCompositor.drawFrameToCanvas(
@@ -258,32 +265,43 @@ class VideoTimelineExporter(private val context: Context) {
                                         fitMode = project.canvasFitMode,
                                         alpha = 1f,
                                         slideOffsetX = 0f,
-                                        clearCanvasFirst = false
+                                        clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm,
+                                        timelineMs = timelineMs
                                     )
                                 }
                                 clip.transitionOut == VideoTransitionType.DIP_BLACK -> {
                                     val alpha = (1f - transFrac).coerceIn(0f, 1f)
                                     VideoFrameCompositor.drawFrameToCanvas(
                                         canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
-                                        alpha = alpha, clearCanvasFirst = false
+                                        alpha = alpha, clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
+                                    )
+                                }
+                                clip.transitionOut == VideoTransitionType.DIP_WHITE -> {
+                                    canvas.drawColor(Color.WHITE)
+                                    val alpha = (1f - transFrac).coerceIn(0f, 1f)
+                                    VideoFrameCompositor.drawFrameToCanvas(
+                                        canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
+                                        alpha = alpha, clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
                                 }
                                 clip.transitionOut == VideoTransitionType.CROSSFADE -> {
                                     VideoFrameCompositor.drawFrameToCanvas(
                                         canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
-                                        alpha = (1f - transFrac).coerceIn(0f, 1f), clearCanvasFirst = false
+                                        alpha = (1f - transFrac).coerceIn(0f, 1f), clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
-                                    val nextClip = spans[spanIdx + 1].first
-                                    val nextBmp = extractSingleFrameSafe(
-                                        nextClip.activePlaybackPath(project.useProxyForExport),
-                                        nextClip.trimStartMs,
-                                        outW,
-                                        outH
-                                    )
-                                    if (nextBmp != null) {
+                                    val nextBmp = nextClip?.let {
+                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
+                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
+                                    }
+                                    if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
-                                            alpha = transFrac, clearCanvasFirst = false
+                                            alpha = transFrac, clearCanvasFirst = false,
+                                            clipProgressNorm = 0f, timelineMs = timelineMs
                                         )
                                         nextBmp.recycle()
                                     }
@@ -292,27 +310,101 @@ class VideoTimelineExporter(private val context: Context) {
                                     val shiftX = -outW * transFrac
                                     VideoFrameCompositor.drawFrameToCanvas(
                                         canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
-                                        alpha = 1f, slideOffsetX = shiftX, clearCanvasFirst = false
+                                        alpha = 1f, slideOffsetX = shiftX, clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
-                                    val nextClip = spans[spanIdx + 1].first
-                                    val nextBmp = extractSingleFrameSafe(
-                                        nextClip.activePlaybackPath(project.useProxyForExport),
-                                        nextClip.trimStartMs,
-                                        outW,
-                                        outH
-                                    )
-                                    if (nextBmp != null) {
+                                    val nextBmp = nextClip?.let {
+                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
+                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
+                                    }
+                                    if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
-                                            alpha = 1f, slideOffsetX = outW + shiftX, clearCanvasFirst = false
+                                            alpha = 1f, slideOffsetX = outW + shiftX, clearCanvasFirst = false,
+                                            clipProgressNorm = 0f, timelineMs = timelineMs
                                         )
                                         nextBmp.recycle()
                                     }
                                 }
+                                clip.transitionOut == VideoTransitionType.SLIDE_RIGHT -> {
+                                    val shiftX = outW * transFrac
+                                    VideoFrameCompositor.drawFrameToCanvas(
+                                        canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
+                                        alpha = 1f, slideOffsetX = shiftX, clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
+                                    )
+                                    val nextBmp = nextClip?.let {
+                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
+                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
+                                    }
+                                    if (nextClip != null && nextBmp != null) {
+                                        VideoFrameCompositor.drawFrameToCanvas(
+                                            canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
+                                            alpha = 1f, slideOffsetX = shiftX - outW, clearCanvasFirst = false,
+                                            clipProgressNorm = 0f, timelineMs = timelineMs
+                                        )
+                                        nextBmp.recycle()
+                                    }
+                                }
+                                clip.transitionOut == VideoTransitionType.ZOOM_IN -> {
+                                    VideoFrameCompositor.drawFrameToCanvas(
+                                        canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
+                                        alpha = (1f - transFrac).coerceIn(0f, 1f),
+                                        clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm,
+                                        timelineMs = timelineMs,
+                                        extraScale = 1f + transFrac * 0.45f
+                                    )
+                                    val nextBmp = nextClip?.let {
+                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
+                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
+                                    }
+                                    if (nextClip != null && nextBmp != null) {
+                                        VideoFrameCompositor.drawFrameToCanvas(
+                                            canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
+                                            alpha = transFrac,
+                                            clearCanvasFirst = false,
+                                            clipProgressNorm = 0f,
+                                            timelineMs = timelineMs,
+                                            extraScale = 1.25f - transFrac * 0.25f
+                                        )
+                                        nextBmp.recycle()
+                                    }
+                                }
+                                clip.transitionOut == VideoTransitionType.WIPE_LEFT -> {
+                                    VideoFrameCompositor.drawFrameToCanvas(
+                                        canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
+                                        alpha = 1f, clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
+                                    )
+                                    val nextBmp = nextClip?.let {
+                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
+                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
+                                    }
+                                    if (nextClip != null && nextBmp != null) {
+                                        VideoFrameCompositor.drawFrameToCanvas(
+                                            canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
+                                            alpha = 1f, clearCanvasFirst = false,
+                                            clipProgressNorm = 0f, timelineMs = timelineMs,
+                                            clipWipeWidthPx = outW * transFrac
+                                        )
+                                        nextBmp.recycle()
+                                    }
+                                }
+                                else -> {
+                                    VideoFrameCompositor.drawFrameToCanvas(
+                                        canvas, frameBmp, outW, outH, clip, project.canvasFitMode,
+                                        alpha = 1f, clearCanvasFirst = false,
+                                        clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
+                                    )
+                                }
                             }
                         }
 
-                        // Bake all active Unicode Text, Subtitle, Lower-Third, and Watermark overlays
+                        // Bake PIP Photo & Sticker Overlays (with Rounded/Circle mask & Chroma Key)
+                        VideoFrameCompositor.drawOverlayLayers(canvas, outW, outH, timelineMs, project.overlayLayers)
+
+                        // Bake all active animated Unicode Text, Subtitle, Lower-Third, and Watermark overlays
                         VideoFrameCompositor.drawTextOverlays(canvas, outW, outH, timelineMs, project.textOverlays)
                     } finally {
                         inputSurface.unlockCanvasAndPost(canvas)
