@@ -71,6 +71,10 @@ class SmartVideoQualityInspector(
             val clipWeight = 1f / totalClips.toFloat()
 
             onProgress(baseProgress, "Inspecting media container...", clip.displayName)
+            if (clip.isColorCanvas) {
+                timelineCursorMs += clip.effectiveDurationMs
+                return@forEachIndexed
+            }
             val file = File(clip.originalPath)
             if (!file.exists() || !clip.mediaAvailable || !clip.codecSupported) {
                 timelineCursorMs += clip.effectiveDurationMs
@@ -345,7 +349,7 @@ class SmartVideoQualityInspector(
             val baselineHeight = firstClip?.orientedHeight ?: 0
 
             for (clip in project.clips) {
-                val fileExists = clip.mediaAvailable && File(clip.originalPath).exists()
+                val fileExists = clip.isColorCanvas || (clip.mediaAvailable && File(clip.originalPath).exists())
                 if (!fileExists) {
                     issues.add(
                         QualityIssueReportItem(

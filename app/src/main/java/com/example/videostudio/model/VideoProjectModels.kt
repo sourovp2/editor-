@@ -98,6 +98,178 @@ enum class OverlayCornerShape(val label: String) {
     CIRCLE("Circle")
 }
 
+enum class CanvasBackgroundStyle(val label: String) {
+    SOLID("Solid Color"),
+    LINEAR_GRADIENT("Multi Gradient"),
+    RADIAL_GLOW("Radial Glow"),
+    ANIMATED_MULTICOLOR("Animated RGB")
+}
+
+data class ColorCanvasConfig(
+    val style: CanvasBackgroundStyle = CanvasBackgroundStyle.SOLID,
+    val primaryColorArgb: Int = 0xFF000000.toInt(),
+    val secondaryColorArgb: Int = 0xFF1E1B4B.toInt(),
+    val tertiaryColorArgb: Int = 0xFFEC4899.toInt(),
+    val gradientAngleDeg: Float = 135f
+)
+
+data class ColorCanvasPreset(
+    val id: String,
+    val label: String,
+    val config: ColorCanvasConfig
+)
+
+object ColorCanvasPresets {
+    val ALL: List<ColorCanvasPreset> = listOf(
+        ColorCanvasPreset(
+            id = "pure_black",
+            label = "Black Screen",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.SOLID,
+                primaryColorArgb = 0xFF000000.toInt(),
+                secondaryColorArgb = 0xFF000000.toInt(),
+                tertiaryColorArgb = 0xFF000000.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "pure_white",
+            label = "White Screen",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.SOLID,
+                primaryColorArgb = 0xFFFFFFFF.toInt(),
+                secondaryColorArgb = 0xFFF1F5F9.toInt(),
+                tertiaryColorArgb = 0xFFE2E8F0.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "chroma_green",
+            label = "Green Screen",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.SOLID,
+                primaryColorArgb = 0xFF00D64F.toInt(),
+                secondaryColorArgb = 0xFF00D64F.toInt(),
+                tertiaryColorArgb = 0xFF00D64F.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "midnight_slate",
+            label = "Midnight Dark",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.SOLID,
+                primaryColorArgb = 0xFF0F172A.toInt(),
+                secondaryColorArgb = 0xFF0F172A.toInt(),
+                tertiaryColorArgb = 0xFF0F172A.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "cinema_crimson",
+            label = "Crimson Red",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.SOLID,
+                primaryColorArgb = 0xFF991B1B.toInt(),
+                secondaryColorArgb = 0xFF7F1D1D.toInt(),
+                tertiaryColorArgb = 0xFF450A0A.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "ocean_navy",
+            label = "Ocean Blue",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.SOLID,
+                primaryColorArgb = 0xFF0C4A6E.toInt(),
+                secondaryColorArgb = 0xFF082F49.toInt(),
+                tertiaryColorArgb = 0xFF082F49.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "sunset_multi",
+            label = "Sunset Multi",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.LINEAR_GRADIENT,
+                primaryColorArgb = 0xFFFF512F.toInt(),
+                secondaryColorArgb = 0xFFDD2476.toInt(),
+                tertiaryColorArgb = 0xFF6D28D9.toInt(),
+                gradientAngleDeg = 135f
+            )
+        ),
+        ColorCanvasPreset(
+            id = "neon_cyber",
+            label = "Neon Cyber",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.ANIMATED_MULTICOLOR,
+                primaryColorArgb = 0xFF0F172A.toInt(),
+                secondaryColorArgb = 0xFF7C3AED.toInt(),
+                tertiaryColorArgb = 0xFF06B6D4.toInt(),
+                gradientAngleDeg = 120f
+            )
+        ),
+        ColorCanvasPreset(
+            id = "aurora_wave",
+            label = "Aurora Wave",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.ANIMATED_MULTICOLOR,
+                primaryColorArgb = 0xFF064E3B.toInt(),
+                secondaryColorArgb = 0xFF0EA5E9.toInt(),
+                tertiaryColorArgb = 0xFF8B5CF6.toInt(),
+                gradientAngleDeg = 145f
+            )
+        ),
+        ColorCanvasPreset(
+            id = "rainbow_prism",
+            label = "Rainbow Flow",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.ANIMATED_MULTICOLOR,
+                primaryColorArgb = 0xFFFF3B5C.toInt(),
+                secondaryColorArgb = 0xFFF59E0B.toInt(),
+                tertiaryColorArgb = 0xFF10B981.toInt(),
+                gradientAngleDeg = 45f
+            )
+        ),
+        ColorCanvasPreset(
+            id = "insta_glow",
+            label = "Reels Glow",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.LINEAR_GRADIENT,
+                primaryColorArgb = 0xFFF58529.toInt(),
+                secondaryColorArgb = 0xFFDD2A7B.toInt(),
+                tertiaryColorArgb = 0xFF515BD4.toInt(),
+                gradientAngleDeg = 135f
+            )
+        ),
+        ColorCanvasPreset(
+            id = "royal_gold",
+            label = "Royal Gold",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.RADIAL_GLOW,
+                primaryColorArgb = 0xFFF59E0B.toInt(),
+                secondaryColorArgb = 0xFF92400E.toInt(),
+                tertiaryColorArgb = 0xFF111827.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "galaxy_nebula",
+            label = "Galaxy Aura",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.RADIAL_GLOW,
+                primaryColorArgb = 0xFFEC4899.toInt(),
+                secondaryColorArgb = 0xFF4F46E5.toInt(),
+                tertiaryColorArgb = 0xFF090B10.toInt()
+            )
+        ),
+        ColorCanvasPreset(
+            id = "emerald_mint",
+            label = "Emerald Mint",
+            config = ColorCanvasConfig(
+                style = CanvasBackgroundStyle.LINEAR_GRADIENT,
+                primaryColorArgb = 0xFF10B981.toInt(),
+                secondaryColorArgb = 0xFF0D9488.toInt(),
+                tertiaryColorArgb = 0xFF0F172A.toInt(),
+                gradientAngleDeg = 160f
+            )
+        )
+    )
+}
+
 data class VideoOverlayLayer(
     val id: String = UUID.randomUUID().toString(),
     val kind: OverlayLayerKind = OverlayLayerKind.STICKER,
@@ -280,8 +452,12 @@ data class VideoClip(
     val waveformPeaks: List<Float> = emptyList(),
     val thumbnailPaths: List<String> = emptyList(),
     val codecSupported: Boolean = true,
-    val mediaAvailable: Boolean = true
+    val mediaAvailable: Boolean = true,
+    val colorCanvas: ColorCanvasConfig? = null
 ) {
+    val isColorCanvas: Boolean
+        get() = colorCanvas != null
+
     val safeSpeed: Float
         get() = speed.coerceIn(0.25f, 4.0f)
 
@@ -336,7 +512,8 @@ data class VideoProject(
             audioOverlays.isNotEmpty() ||
             audioPostSettings.hasActiveDsp ||
             clips.any {
-                it.safeSpeed != 1f ||
+                it.isColorCanvas ||
+                    it.safeSpeed != 1f ||
                     it.isReversed ||
                     it.extraRotationDegrees != 0 ||
                     it.flipHorizontal ||

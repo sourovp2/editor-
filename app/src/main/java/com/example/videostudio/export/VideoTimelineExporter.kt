@@ -53,7 +53,7 @@ class VideoTimelineExporter(private val context: Context) {
         onProgress: (Float, String) -> Unit
     ): Result<VideoExportOutcome> = withContext(Dispatchers.Default) {
         val playableClips = project.clips.filter { clip ->
-            File(clip.activePlaybackPath(preferProxy = project.useProxyForExport)).exists()
+            clip.isColorCanvas || File(clip.activePlaybackPath(preferProxy = project.useProxyForExport)).exists()
         }
         if (playableClips.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("No available clips to export."))
@@ -220,8 +220,12 @@ class VideoTimelineExporter(private val context: Context) {
 
                     if (currentClipId != clip.id) {
                         runCatching { activeRetriever?.release() }
-                        activeRetriever = MediaMetadataRetriever().apply {
-                            setDataSource(clip.activePlaybackPath(preferProxy = project.useProxyForExport))
+                        activeRetriever = if (clip.isColorCanvas) {
+                            null
+                        } else {
+                            MediaMetadataRetriever().apply {
+                                setDataSource(clip.activePlaybackPath(preferProxy = project.useProxyForExport))
+                            }
                         }
                         currentClipId = clip.id
                     }
@@ -236,7 +240,16 @@ class VideoTimelineExporter(private val context: Context) {
                         (clip.trimStartMs + scaledDeltaMs).coerceIn(clip.trimStartMs, clip.trimEndMs)
                     }
 
-                    val frameBmp = extractScaledFrame(activeRetriever!!, sourceOffsetMs, outW, outH)
+                    val frameBmp = if (clip.isColorCanvas && clip.colorCanvas != null) {
+                        VideoFrameCompositor.renderColorCanvasBitmap(
+                            config = clip.colorCanvas,
+                            width = outW,
+                            height = outH,
+                            timelineMs = timelineMs
+                        )
+                    } else {
+                        activeRetriever?.let { extractScaledFrame(it, sourceOffsetMs, outW, outH) }
+                    }
 
                     // Transition calculation near clip end
                     val remainingInClipMs = (clipEndTl - timelineMs).coerceAtLeast(0L)
@@ -293,10 +306,7 @@ class VideoTimelineExporter(private val context: Context) {
                                         alpha = (1f - transFrac).coerceIn(0f, 1f), clearCanvasFirst = false,
                                         clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
-                                    val nextBmp = nextClip?.let {
-                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
-                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
-                                    }
+                                    val nextBmp = nextClip?.let { extractNextClipFrame(it, project.useProxyForExport, outW, outH, timelineMs) }
                                     if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
@@ -313,10 +323,7 @@ class VideoTimelineExporter(private val context: Context) {
                                         alpha = 1f, slideOffsetX = shiftX, clearCanvasFirst = false,
                                         clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
-                                    val nextBmp = nextClip?.let {
-                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
-                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
-                                    }
+                                    val nextBmp = nextClip?.let { extractNextClipFrame(it, project.useProxyForExport, outW, outH, timelineMs) }
                                     if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
@@ -333,10 +340,7 @@ class VideoTimelineExporter(private val context: Context) {
                                         alpha = 1f, slideOffsetX = shiftX, clearCanvasFirst = false,
                                         clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
-                                    val nextBmp = nextClip?.let {
-                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
-                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
-                                    }
+                                    val nextBmp = nextClip?.let { extractNextClipFrame(it, project.useProxyForExport, outW, outH, timelineMs) }
                                     if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
@@ -355,10 +359,7 @@ class VideoTimelineExporter(private val context: Context) {
                                         timelineMs = timelineMs,
                                         extraScale = 1f + transFrac * 0.45f
                                     )
-                                    val nextBmp = nextClip?.let {
-                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
-                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
-                                    }
+                                    val nextBmp = nextClip?.let { extractNextClipFrame(it, project.useProxyForExport, outW, outH, timelineMs) }
                                     if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
@@ -377,10 +378,7 @@ class VideoTimelineExporter(private val context: Context) {
                                         alpha = 1f, clearCanvasFirst = false,
                                         clipProgressNorm = clipProgressNorm, timelineMs = timelineMs
                                     )
-                                    val nextBmp = nextClip?.let {
-                                        val nextOffset = if (it.isReversed) it.trimEndMs else it.trimStartMs
-                                        extractSingleFrameSafe(it.activePlaybackPath(project.useProxyForExport), nextOffset, outW, outH)
-                                    }
+                                    val nextBmp = nextClip?.let { extractNextClipFrame(it, project.useProxyForExport, outW, outH, timelineMs) }
                                     if (nextClip != null && nextBmp != null) {
                                         VideoFrameCompositor.drawFrameToCanvas(
                                             canvas, nextBmp, outW, outH, nextClip, project.canvasFitMode,
@@ -641,6 +639,25 @@ class VideoTimelineExporter(private val context: Context) {
             if (muxerStarted) runCatching { muxer.stop() }
             runCatching { muxer.release() }
         }
+    }
+
+    private fun extractNextClipFrame(
+        clip: VideoClip,
+        useProxyForExport: Boolean,
+        outW: Int,
+        outH: Int,
+        timelineMs: Long
+    ): Bitmap? {
+        if (clip.isColorCanvas && clip.colorCanvas != null) {
+            return VideoFrameCompositor.renderColorCanvasBitmap(
+                config = clip.colorCanvas,
+                width = outW,
+                height = outH,
+                timelineMs = timelineMs
+            )
+        }
+        val nextOffset = if (clip.isReversed) clip.trimEndMs else clip.trimStartMs
+        return extractSingleFrameSafe(clip.activePlaybackPath(useProxyForExport), nextOffset, outW, outH)
     }
 
     private fun buildAvcFormat(width: Int, height: Int, bitrateBps: Int, fps: Int): MediaFormat =

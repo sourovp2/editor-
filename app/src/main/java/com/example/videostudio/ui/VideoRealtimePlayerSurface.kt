@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -48,6 +49,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,7 +71,9 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -124,6 +128,7 @@ fun VideoRealtimePreviewPlayer(
     onPlayheadTick: (Long) -> Unit,
     onPlaybackCompleted: () -> Unit,
     onAddClip: () -> Unit,
+    onOpenColorCanvas: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     isFullscreen: Boolean,
@@ -141,7 +146,8 @@ fun VideoRealtimePreviewPlayer(
     }
     val activeClip = resolved?.clip
     val activeMediaPath = remember(activeClip, project.useProxyForPlayback) {
-        activeClip?.activePlaybackPath(preferProxy = project.useProxyForPlayback)
+        if (activeClip?.isColorCanvas == true) null
+        else activeClip?.activePlaybackPath(preferProxy = project.useProxyForPlayback)
             ?.takeIf { File(it).exists() }
     }
 
@@ -164,7 +170,11 @@ fun VideoRealtimePreviewPlayer(
         val clip = activeClip
         val path = activeMediaPath
         if (!surfaceReady || clip == null || path == null) {
-            controller.pauseAll()
+            if (clip?.isColorCanvas == true && state.isPlaying) {
+                controller.syncAudioOverlay(latestProject, state.playheadMs, shouldPlay = true)
+            } else {
+                controller.pauseAll()
+            }
             hwVideoVisible = false
             return@LaunchedEffect
         }
@@ -212,8 +222,8 @@ fun VideoRealtimePreviewPlayer(
                 break
             }
 
-            // Use hardware MediaPlayer clock when playing current clip smoothly; fallback to wall clock
-            val nextTlMs = if (controller.isVideoPlaying() && controller.currentPath == span.clip.activePlaybackPath(latestProject.useProxyForPlayback)) {
+            // Use hardware MediaPlayer clock when playing current clip smoothly; fallback to wall clock for Color Canvas
+            val nextTlMs = if (!span.clip.isColorCanvas && controller.isVideoPlaying() && controller.currentPath == span.clip.activePlaybackPath(latestProject.useProxyForPlayback)) {
                 val mediaPos = controller.currentVideoPositionMs()
                 val relSourceMs = (mediaPos - span.clip.trimStartMs).coerceAtLeast(0L)
                 val computedTl = span.clipStartTimelineMs + (relSourceMs / span.clip.safeSpeed).toLong()
@@ -234,11 +244,16 @@ fun VideoRealtimePreviewPlayer(
                 // Handle clip boundary transition smoothly
                 val nextSpan = resolveClipSpanAtTimelineMs(latestProject, currentTlMs)
                 if (nextSpan != null && nextSpan.clip.id != span.clip.id) {
-                    val nextPath = nextSpan.clip.activePlaybackPath(latestProject.useProxyForPlayback)
-                    if (File(nextPath).exists()) {
-                        controller.prepareVideoIfNeeded(nextPath, nextSpan.sourceOffsetMs)
-                        controller.applyClipParams(nextSpan.clip)
-                        controller.startVideo()
+                    if (nextSpan.clip.isColorCanvas) {
+                        hwVideoVisible = false
+                    } else {
+                        val nextPath = nextSpan.clip.activePlaybackPath(latestProject.useProxyForPlayback)
+                        if (File(nextPath).exists()) {
+                            controller.prepareVideoIfNeeded(nextPath, nextSpan.sourceOffsetMs)
+                            controller.applyClipParams(nextSpan.clip)
+                            controller.startVideo()
+                            hwVideoVisible = true
+                        }
                     }
                 }
                 controller.syncAudioOverlay(latestProject, currentTlMs, shouldPlay = true)
@@ -310,21 +325,41 @@ fun VideoRealtimePreviewPlayer(
                         }
                     }
                     Text(
-                        text = "Import video clips to start editing",
+                        text = "Import videos or start with a Black / Multi-Color Screen",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF9EA8BC)
+                        color = Color(0xFF9EA8BC),
+                        textAlign = TextAlign.Center
                     )
-                    Button(
-                        onClick = onAddClip,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFFF3B5C),
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(999.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add Media", fontWeight = FontWeight.SemiBold)
+                        Button(
+                            onClick = onAddClip,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFF3B5C),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Add Video", fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenColorCanvas,
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color(0xFF141D2E),
+                                contentColor = Color(0xFF7DD3FC)
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.testTag("empty_stage_color_canvas_btn")
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Black / Color", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             } else {
@@ -413,8 +448,22 @@ fun VideoRealtimePreviewPlayer(
                         modifier = transformMod.alpha(if (hwVideoVisible) 1f else 0f)
                     )
 
-                    // 2. Instant WYSIWYG Frame Layer (shown while scrubbing/paused or while HW surface primes)
-                    if (!hwVideoVisible && bmp != null) {
+                    // 2. Instant WYSIWYG Frame Layer OR Procedural Color / Multi-Color Screen Canvas
+                    if (clip?.isColorCanvas == true && clip.colorCanvas != null) {
+                        val canvasCfg = clip.colorCanvas
+                        val currentPlayhead = state.playheadMs
+                        Canvas(modifier = transformMod) {
+                            drawIntoCanvas { composeCanvas ->
+                                VideoFrameCompositor.drawColorCanvasToCanvas(
+                                    canvas = composeCanvas.nativeCanvas,
+                                    config = canvasCfg,
+                                    width = size.width,
+                                    height = size.height,
+                                    timelineMs = currentPlayhead
+                                )
+                            }
+                        }
+                    } else if (!hwVideoVisible && bmp != null) {
                         val contentScale = if (project.canvasFitMode == CanvasFitMode.FILL_CROP) {
                             ContentScale.Crop
                         } else {

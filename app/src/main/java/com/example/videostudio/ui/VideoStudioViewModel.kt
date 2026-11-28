@@ -17,6 +17,8 @@ import com.example.videostudio.media.VideoMediaProbe
 import com.example.videostudio.model.AudioPostSettings
 import com.example.videostudio.model.AudioTrackRole
 import com.example.videostudio.model.CanvasFitMode
+import com.example.videostudio.model.ColorCanvasConfig
+import com.example.videostudio.model.ColorCanvasPresets
 import com.example.videostudio.model.DeviceRuntimeMetrics
 import com.example.videostudio.model.ExportBitratePreset
 import com.example.videostudio.model.ExportJobStatus
@@ -46,6 +48,7 @@ import com.example.videostudio.model.VideoVisualEffect
 import com.example.videostudio.model.VideoWorkspaceTab
 import com.example.videostudio.model.VoiceoverRecorderStatus
 import com.example.videostudio.proxy.SmartProxyPerformanceEngine
+import com.example.videostudio.render.VideoFrameCompositor
 import com.example.videostudio.storage.VideoProjectStore
 import java.io.FileOutputStream
 import kotlinx.coroutines.CancellationException
@@ -205,7 +208,7 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) {
             val loaded = store.loadProject(projectId) ?: return@launch
             val refreshedClips = loaded.clips.map { clip ->
-                val exists = File(clip.originalPath).exists()
+                val exists = clip.isColorCanvas || File(clip.originalPath).exists()
                 val proxyValid = !clip.proxyPath.isNullOrBlank() && File(clip.proxyPath).exists()
                 clip.copy(
                     mediaAvailable = exists,
@@ -309,6 +312,91 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /**
+     * Launches a brand-new video project pre-populated with a Blank / Black / Solid / Multi-Color
+     * background screen so users can create status, lyrics, intro, or quote videos without uploading any video.
+     */
+    fun createNewColorScreenProject(
+        presetLabel: String = "Black Screen",
+        config: ColorCanvasConfig = ColorCanvasPresets.ALL.first().config,
+        targetAspectRatio: TargetAspectRatio = TargetAspectRatio.RATIO_9_16,
+        durationMs: Long = 10_000L,
+        onReady: () -> Unit
+    ) {
+        createNewProject(
+            name = "$presetLabel Video",
+            targetAspectRatio = targetAspectRatio
+        ) {
+            addColorCanvasClip(config = config, label = presetLabel, durationMs = durationMs)
+            onReady()
+        }
+    }
+
+    /**
+     * Adds a procedural Black, Solid, or Multi-Color Gradient screen clip directly onto the V1 timeline.
+     */
+    fun addColorCanvasClip(
+        config: ColorCanvasConfig,
+        label: String = "Color Screen",
+        durationMs: Long = 5_000L
+    ) {
+        stopPlayback()
+        val project = _uiState.value.activeProject
+        val (w, h) = when (project.targetAspectRatio) {
+            TargetAspectRatio.RATIO_16_9 -> 1920 to 1080
+            TargetAspectRatio.RATIO_9_16 -> 1080 to 1920
+            TargetAspectRatio.RATIO_1_1 -> 1080 to 1080
+        }
+        val safeDuration = durationMs.coerceIn(1_000L, 120_000L)
+        val newClip = VideoClip(
+            displayName = label.trim().ifBlank { "Color Screen" },
+            originalPath = "canvas://color/${UUID.randomUUID()}",
+            durationMs = safeDuration,
+            trimStartMs = 0L,
+            trimEndMs = safeDuration,
+            width = w,
+            height = h,
+            hasAudio = false,
+            codecSupported = true,
+            mediaAvailable = true,
+            colorCanvas = config
+        )
+        mutateProject("Added $label (${safeDuration / 1000}s) to timeline") { proj ->
+            proj.copy(clips = proj.clips + newClip)
+        }
+        val startOffset = computeClipTimelineStartMs(_uiState.value.activeProject, newClip.id)
+        _uiState.update { it.copy(selectedClipId = newClip.id, playheadMs = startOffset) }
+        loadPreviewForPlayhead(startOffset)
+    }
+
+    /**
+     * Live-updates an existing Color Canvas clip's colors, multi-color gradient style, label, or duration.
+     */
+    fun updateColorCanvasClip(
+        clipId: String,
+        config: ColorCanvasConfig,
+        label: String? = null,
+        durationMs: Long? = null
+    ) {
+        mutateProject(null) { proj ->
+            proj.copy(
+                clips = proj.clips.map { clip ->
+                    if (clip.id == clipId && clip.isColorCanvas) {
+                        val safeDur = (durationMs ?: clip.durationMs).coerceIn(1_000L, 120_000L)
+                        clip.copy(
+                            displayName = label?.trim()?.takeIf { it.isNotBlank() } ?: clip.displayName,
+                            durationMs = safeDur,
+                            trimStartMs = 0L,
+                            trimEndMs = safeDur,
+                            colorCanvas = config
+                        )
+                    } else clip
+                }
+            )
+        }
+        loadPreviewForPlayhead(_uiState.value.playheadMs)
+    }
+
     private fun enrichClipsInBackground(clips: List<VideoClip>) {
         viewModelScope.launch(Dispatchers.IO) {
             val metrics = proxyEngine.readDeviceRuntimeMetrics()
@@ -406,6 +494,26 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         val (clip, clipOffsetMs) = resolved
+        if (clip.isColorCanvas && clip.colorCanvas != null) {
+            val canvasCfg = clip.colorCanvas
+            val maxW = project.previewQuality.maxPreviewWidth.coerceIn(360, 720)
+            val ratio = project.targetAspectRatio.ratio
+            val prevW = maxW
+            val prevH = (maxW / ratio).toInt().coerceIn(240, 960)
+            val label = "CANVAS • ${canvasCfg.style.label}"
+            previewJob?.cancel()
+            previewJob = viewModelScope.launch(Dispatchers.Default) {
+                val bmp = VideoFrameCompositor.renderColorCanvasBitmap(
+                    config = canvasCfg,
+                    width = prevW,
+                    height = prevH,
+                    timelineMs = timelineMs
+                )
+                _uiState.update { it.copy(previewBitmap = bmp, previewLoading = false, previewSourceLabel = label) }
+            }
+            return
+        }
+
         val proxyFilePath = clip.proxyPath
         val usingProxy = project.useProxyForPlayback && !proxyFilePath.isNullOrBlank() && File(proxyFilePath).exists()
         val mediaPath = if (usingProxy && proxyFilePath != null) proxyFilePath else clip.originalPath

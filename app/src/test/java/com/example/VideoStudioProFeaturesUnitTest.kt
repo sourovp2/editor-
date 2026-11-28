@@ -2,11 +2,16 @@ package com.example
 
 import com.example.videostudio.audio.VideoAudioEngine
 import com.example.videostudio.export.VideoTimelineExporter
+import com.example.videostudio.inspector.SmartVideoQualityInspector
 import com.example.videostudio.model.AudioPostSettings
+import com.example.videostudio.model.CanvasBackgroundStyle
+import com.example.videostudio.model.ColorCanvasConfig
+import com.example.videostudio.model.ColorCanvasPresets
 import com.example.videostudio.model.ExportProfile
 import com.example.videostudio.model.OverlayCornerShape
 import com.example.videostudio.model.OverlayLayerKind
 import com.example.videostudio.model.PanZoomPreset
+import com.example.videostudio.model.QualityIssueType
 import com.example.videostudio.model.TargetAspectRatio
 import com.example.videostudio.model.TextAnimationType
 import com.example.videostudio.model.VideoClip
@@ -140,5 +145,50 @@ class VideoStudioProFeaturesUnitTest {
                 assertTrue(w >= 320 && h >= 320)
             }
         }
+    }
+
+    @Test
+    fun colorCanvasClips_workWithoutUploadedVideoAndTriggerUniversalExport() {
+        assertEquals(14, ColorCanvasPresets.ALL.size)
+        val blackPreset = ColorCanvasPresets.ALL.first { it.id == "pure_black" }
+        assertEquals(CanvasBackgroundStyle.SOLID, blackPreset.config.style)
+        assertEquals(0xFF000000.toInt(), blackPreset.config.primaryColorArgb)
+
+        val multiPreset = ColorCanvasPresets.ALL.first { it.id == "neon_cyber" }
+        assertEquals(CanvasBackgroundStyle.ANIMATED_MULTICOLOR, multiPreset.config.style)
+
+        val blackClip = VideoClip(
+            id = "bg_black",
+            displayName = "Black Screen",
+            originalPath = "canvas://color/black",
+            durationMs = 10_000L,
+            width = 1080,
+            height = 1920,
+            hasAudio = false,
+            codecSupported = true,
+            mediaAvailable = true,
+            colorCanvas = blackPreset.config
+        )
+        assertTrue(blackClip.isColorCanvas)
+
+        val project = VideoProject(
+            name = "Black Screen Lyrics",
+            targetAspectRatio = TargetAspectRatio.RATIO_9_16,
+            universalReencodeExport = false,
+            clips = listOf(blackClip)
+        )
+        assertTrue(project.requiresReencodeForEffects)
+        assertEquals(10_000L, project.totalDurationMs)
+
+        val resolved = VideoStudioViewModel.resolveClipAtTimelineMs(project, 4_500L)
+        assertNotNull(resolved)
+        assertEquals("bg_black", resolved!!.first.id)
+        assertEquals(4_500L, resolved.second)
+
+        val issues = SmartVideoQualityInspector.evaluateProjectAndClipMetadata(project)
+        assertFalse(
+            "Procedural Black/Color screen should never trigger Missing Media",
+            issues.any { it.type == QualityIssueType.MISSING_MEDIA }
+        )
     }
 }

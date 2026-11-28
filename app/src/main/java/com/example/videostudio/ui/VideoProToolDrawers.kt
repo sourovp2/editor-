@@ -122,6 +122,7 @@ import com.example.videostudio.model.VoiceEffectPreset
 enum class ProEditorToolTray(val title: String) {
     NONE(""),
     AI_STUDIO("AI Video Studio"),
+    COLOR_CANVAS("Black & Multi-Color Screen"),
     LAYERS("PIP Photo & Stickers"),
     EFFECTS("Visual Effects (FX)"),
     PAN_ZOOM("Pan & Zoom (Ken Burns)"),
@@ -185,6 +186,14 @@ fun ProBottomToolDock(
                     accent = Color(0xFF9EAAC2),
                     testTag = "dock_clip_back",
                     onClick = onExitClipEdit
+                )
+                DockToolButton(
+                    icon = Icons.Rounded.Palette,
+                    label = "Color BG",
+                    selected = activeTray == ProEditorToolTray.COLOR_CANVAS,
+                    accent = Color(0xFF38BDF8),
+                    testTag = "dock_clip_color_bg",
+                    onClick = { onOpenTray(ProEditorToolTray.COLOR_CANVAS) }
                 )
                 DockToolButton(
                     icon = Icons.Rounded.ContentCut,
@@ -306,7 +315,7 @@ fun ProBottomToolDock(
                     onClick = onDeleteSelectedClip
                 )
             } else {
-                // Main Root Editor Dock (Dedicated AI Studio + KineMaster / Filmora tools)
+                // Main Root Editor Dock (Dedicated AI Studio + Black/Color Screen + KineMaster / Filmora tools)
                 DockToolButton(
                     icon = Icons.Rounded.AutoAwesome,
                     label = "AI Studio",
@@ -314,6 +323,14 @@ fun ProBottomToolDock(
                     accent = Color(0xFFD946EF),
                     testTag = "dock_ai_studio",
                     onClick = { onOpenTray(ProEditorToolTray.AI_STUDIO) }
+                )
+                DockToolButton(
+                    icon = Icons.Rounded.Palette,
+                    label = "Color BG",
+                    selected = activeTray == ProEditorToolTray.COLOR_CANVAS,
+                    accent = Color(0xFF38BDF8),
+                    testTag = "dock_main_color_bg",
+                    onClick = { onOpenTray(ProEditorToolTray.COLOR_CANVAS) }
                 )
                 DockToolButton(
                     icon = Icons.Rounded.ContentCut,

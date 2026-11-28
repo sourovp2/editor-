@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -70,6 +71,7 @@ import com.example.ui.icons.StudioIconBadge
 import com.example.ui.icons.StudioIconBadgeSize
 import com.example.ui.icons.StudioIcons
 import com.example.videostudio.inspector.SmartVideoQualityInspector
+import com.example.videostudio.model.ColorCanvasPresets
 import com.example.videostudio.model.DeviceRuntimeMetrics
 import com.example.videostudio.model.TargetAspectRatio
 import com.example.videostudio.model.VideoProjectSummary
@@ -344,6 +346,59 @@ fun VideoStudioHomeScreen(
                                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("From Files", maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    videoViewModel.createNewColorScreenProject(
+                                        presetLabel = "Black Screen",
+                                        config = ColorCanvasPresets.ALL.first().config,
+                                        targetAspectRatio = selectedStartRatio,
+                                        durationMs = 10_000L,
+                                        onReady = onOpenEditor
+                                    )
+                                },
+                                border = BorderStroke(1.dp, Color(0x8838BDF8)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color(0xCC090D16),
+                                    contentColor = Color(0xFFBAE6FD)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("video_new_black_screen_btn")
+                            ) {
+                                Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Black Screen", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val multiPreset = ColorCanvasPresets.ALL.first { it.id == "neon_cyber" }
+                                    videoViewModel.createNewColorScreenProject(
+                                        presetLabel = multiPreset.label,
+                                        config = multiPreset.config,
+                                        targetAspectRatio = selectedStartRatio,
+                                        durationMs = 10_000L,
+                                        onReady = onOpenEditor
+                                    )
+                                },
+                                border = BorderStroke(1.dp, Color(0x88D946EF)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color(0x552E1065),
+                                    contentColor = Color(0xFFF5D0FE)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("video_new_multicolor_screen_btn")
+                            ) {
+                                Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Multi-Color BG", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                             }
                         }
 

@@ -2,7 +2,9 @@ package com.example.videostudio.storage
 
 import com.example.videostudio.model.AudioPostSettings
 import com.example.videostudio.model.AudioTrackRole
+import com.example.videostudio.model.CanvasBackgroundStyle
 import com.example.videostudio.model.CanvasFitMode
+import com.example.videostudio.model.ColorCanvasConfig
 import com.example.videostudio.model.ExportBitratePreset
 import com.example.videostudio.model.ExportProfile
 import com.example.videostudio.model.OverlayCornerShape
@@ -226,6 +228,17 @@ class VideoProjectStore(private val rootDir: File) {
             put("codecSupported", clip.codecSupported)
             put("waveformPeaks", JSONArray().apply { clip.waveformPeaks.forEach { put(it.toDouble()) } })
             put("thumbnailPaths", JSONArray().apply { clip.thumbnailPaths.forEach { put(it) } })
+            if (clip.colorCanvas != null) {
+                put("colorCanvas", JSONObject().apply {
+                    put("style", clip.colorCanvas.style.name)
+                    put("primaryColorArgb", clip.colorCanvas.primaryColorArgb)
+                    put("secondaryColorArgb", clip.colorCanvas.secondaryColorArgb)
+                    put("tertiaryColorArgb", clip.colorCanvas.tertiaryColorArgb)
+                    put("gradientAngleDeg", clip.colorCanvas.gradientAngleDeg.toDouble())
+                })
+            } else {
+                put("colorCanvas", JSONObject.NULL)
+            }
         }
 
         private fun deserializeClip(json: JSONObject): VideoClip {
@@ -252,6 +265,17 @@ class VideoProjectStore(private val rootDir: File) {
                     vignette = gradeObj.optDouble("vignette", 0.0).toFloat().coerceIn(0f, 1f)
                 )
             } else VideoColorGrade()
+
+            val canvasObj = json.optJSONObject("colorCanvas")
+            val colorCanvas = if (canvasObj != null) {
+                ColorCanvasConfig(
+                    style = parseEnum(canvasObj.optString("style"), CanvasBackgroundStyle.SOLID),
+                    primaryColorArgb = canvasObj.optInt("primaryColorArgb", 0xFF000000.toInt()),
+                    secondaryColorArgb = canvasObj.optInt("secondaryColorArgb", 0xFF1E1B4B.toInt()),
+                    tertiaryColorArgb = canvasObj.optInt("tertiaryColorArgb", 0xFFEC4899.toInt()),
+                    gradientAngleDeg = canvasObj.optDouble("gradientAngleDeg", 135.0).toFloat()
+                )
+            } else null
 
             val durationMs = json.optLong("durationMs", 1000L).coerceAtLeast(100L)
             return VideoClip(
@@ -292,7 +316,8 @@ class VideoProjectStore(private val rootDir: File) {
                 waveformPeaks = peaks,
                 thumbnailPaths = thumbs,
                 codecSupported = json.optBoolean("codecSupported", true),
-                mediaAvailable = File(originalPath).exists()
+                mediaAvailable = colorCanvas != null || File(originalPath).exists(),
+                colorCanvas = colorCanvas
             )
         }
 

@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -17,7 +18,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.example.videostudio.model.CanvasBackgroundStyle
 import com.example.videostudio.model.CanvasFitMode
+import com.example.videostudio.model.ColorCanvasConfig
 import com.example.videostudio.model.OverlayCornerShape
 import com.example.videostudio.model.OverlayLayerKind
 import com.example.videostudio.model.PanZoomPreset
@@ -31,6 +34,7 @@ import com.example.videostudio.model.VideoTextOverlay
 import com.example.videostudio.model.VideoVisualEffect
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -215,6 +219,98 @@ object VideoFrameCompositor {
                 0f, 0f, 0f, 1f, 0f
             )
         )
+    }
+
+    /**
+     * Procedurally renders a crisp Blank / Black / Solid / Multi-Color Gradient / Animated RGB
+     * background frame at the requested output resolution. Zero external video file needed.
+     */
+    fun renderColorCanvasBitmap(
+        config: ColorCanvasConfig,
+        width: Int,
+        height: Int,
+        timelineMs: Long = 0L
+    ): Bitmap {
+        val safeW = width.coerceIn(64, 3840)
+        val safeH = height.coerceIn(64, 3840)
+        val bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawColorCanvasToCanvas(canvas, config, safeW.toFloat(), safeH.toFloat(), timelineMs)
+        return bmp
+    }
+
+    fun drawColorCanvasToCanvas(
+        canvas: Canvas,
+        config: ColorCanvasConfig,
+        width: Float,
+        height: Float,
+        timelineMs: Long = 0L
+    ) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        when (config.style) {
+            CanvasBackgroundStyle.SOLID -> {
+                canvas.drawColor(config.primaryColorArgb)
+            }
+            CanvasBackgroundStyle.LINEAR_GRADIENT -> {
+                val rad = Math.toRadians(config.gradientAngleDeg.toDouble())
+                val cx = width / 2f
+                val cy = height / 2f
+                val halfDiag = sqrt(width * width + height * height) * 0.52f
+                val dx = (cos(rad) * halfDiag).toFloat()
+                val dy = (sin(rad) * halfDiag).toFloat()
+                paint.shader = LinearGradient(
+                    cx - dx, cy - dy, cx + dx, cy + dy,
+                    intArrayOf(config.primaryColorArgb, config.secondaryColorArgb, config.tertiaryColorArgb),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, paint)
+            }
+            CanvasBackgroundStyle.RADIAL_GLOW -> {
+                val radius = max(width, height) * 0.72f
+                paint.shader = RadialGradient(
+                    width * 0.5f, height * 0.45f, radius.coerceAtLeast(1f),
+                    intArrayOf(config.primaryColorArgb, config.secondaryColorArgb, config.tertiaryColorArgb),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, paint)
+            }
+            CanvasBackgroundStyle.ANIMATED_MULTICOLOR -> {
+                val phase = (timelineMs / 1000.0) * 0.75
+                val dynamicAngleDeg = config.gradientAngleDeg + (sin(phase) * 48.0).toFloat()
+                val rad = Math.toRadians(dynamicAngleDeg.toDouble())
+                val cx = width / 2f
+                val cy = height / 2f
+                val halfDiag = sqrt(width * width + height * height) * 0.56f
+                val dx = (cos(rad) * halfDiag).toFloat()
+                val dy = (sin(rad) * halfDiag).toFloat()
+                paint.shader = LinearGradient(
+                    cx - dx, cy - dy, cx + dx, cy + dy,
+                    intArrayOf(config.primaryColorArgb, config.secondaryColorArgb, config.tertiaryColorArgb),
+                    floatArrayOf(0f, (0.5f + 0.16f * sin(phase * 1.3)).toFloat().coerceIn(0.25f, 0.75f), 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, paint)
+
+                // Soft drifting multi-color aurora orb overlay
+                val orbX = width * (0.5f + 0.24f * cos(phase * 0.9).toFloat())
+                val orbY = height * (0.5f + 0.22f * sin(phase * 1.1).toFloat())
+                val orbRadius = max(width, height) * 0.55f
+                val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        orbX, orbY, orbRadius.coerceAtLeast(1f),
+                        intArrayOf(
+                            Color.argb(135, Color.red(config.tertiaryColorArgb), Color.green(config.tertiaryColorArgb), Color.blue(config.tertiaryColorArgb)),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, width, height, orbPaint)
+            }
+        }
     }
 
     /**

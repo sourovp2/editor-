@@ -330,6 +330,9 @@ fun VideoEditorScreen(
                 onAddClip = {
                     addVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                 },
+                onOpenColorCanvas = {
+                    activeTray = ProEditorToolTray.COLOR_CANVAS
+                },
                 onUndo = { videoViewModel.undo() },
                 onRedo = { videoViewModel.redo() },
                 isFullscreen = isFullscreen,
@@ -412,6 +415,9 @@ fun VideoEditorScreen(
                                 onAddClip = {
                                     addVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                                 },
+                                onOpenColorCanvas = {
+                                    activeTray = ProEditorToolTray.COLOR_CANVAS
+                                },
                                 onToggleMuteAllOriginal = { videoViewModel.toggleMuteAllClips() },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -419,7 +425,11 @@ fun VideoEditorScreen(
                             Column(modifier = Modifier.fillMaxSize()) {
                                 ProToolTrayHeader(
                                     title = tray.title,
-                                    subtitle = if (tray == ProEditorToolTray.AI_STUDIO) "Gemini AI • Powered for Video Studio" else selectedClip?.displayName,
+                                    subtitle = when (tray) {
+                                        ProEditorToolTray.AI_STUDIO -> "Gemini AI • Powered for Video Studio"
+                                        ProEditorToolTray.COLOR_CANVAS -> "Create Black, Solid or Multi-Color Video Without Footage"
+                                        else -> selectedClip?.displayName
+                                    },
                                     onClose = { activeTray = ProEditorToolTray.NONE }
                                 )
                                 Box(
@@ -439,6 +449,16 @@ fun VideoEditorScreen(
                                             onRunColorMatch = { videoViewModel.runAiColorMatch(it) },
                                             onApplyColorMatch = { videoViewModel.applyAiColorMatch() },
                                             onAskAssistant = { videoViewModel.askAiAssistant(it) }
+                                        )
+
+                                        ProEditorToolTray.COLOR_CANVAS -> ColorCanvasProTray(
+                                            selectedClip = selectedClip,
+                                            onAddColorCanvas = { cfg, label, durMs ->
+                                                videoViewModel.addColorCanvasClip(cfg, label, durMs)
+                                            },
+                                            onUpdateSelectedColorCanvas = { id, cfg, label, durMs ->
+                                                videoViewModel.updateColorCanvasClip(id, cfg, label, durMs)
+                                            }
                                         )
 
                                         ProEditorToolTray.LAYERS -> LayersProTray(

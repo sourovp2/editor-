@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.videostudio.model.AudioTrackRole
+import com.example.videostudio.model.CanvasBackgroundStyle
 import com.example.videostudio.model.OverlayLayerKind
 import com.example.videostudio.model.PanZoomPreset
 import com.example.videostudio.model.VideoAudioOverlay
@@ -107,6 +109,7 @@ fun VideoProTimeline(
     onAddTextQuick: () -> Unit,
     onOpenAudioQuick: () -> Unit,
     onAddClip: () -> Unit,
+    onOpenColorCanvas: () -> Unit,
     onToggleMuteAllOriginal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -258,34 +261,69 @@ fun VideoProTimeline(
                         modifier = Modifier.height(60.dp)
                     ) {
                         if (clips.isEmpty()) {
-                            Surface(
-                                onClick = onAddClip,
-                                color = Color(0xFF1A2130),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, Color(0xFF2E384F)),
-                                modifier = Modifier
-                                    .height(54.dp)
-                                    .width(176.dp)
-                                    .testTag("timeline_add_clip_btn")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.fillMaxSize()
+                                Surface(
+                                    onClick = onAddClip,
+                                    color = Color(0xFF1A2130),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF2E384F)),
+                                    modifier = Modifier
+                                        .height(54.dp)
+                                        .width(142.dp)
+                                        .testTag("timeline_add_clip_btn")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        tint = Color(0xFFFF3B5C),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Add Video Clip",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFDCE3F2)
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFF3B5C),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "Add Video",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFDCE3F2)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = onOpenColorCanvas,
+                                    color = Color(0xFF131D2D),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF2C4D6E)),
+                                    modifier = Modifier
+                                        .height(54.dp)
+                                        .width(156.dp)
+                                        .testTag("timeline_add_color_bg_empty_btn")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Palette,
+                                            contentDescription = null,
+                                            tint = Color(0xFF38BDF8),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "Black / Color BG",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFBAE6FD)
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -331,7 +369,7 @@ fun VideoProTimeline(
                                 }
                             }
 
-                            // Inline "+" Add Media Square at the end of V1 track (just like Filmora/CapCut)
+                            // Inline "+" Add Media Square + Color BG Square at end of V1 track
                             Spacer(Modifier.width(8.dp))
                             Surface(
                                 onClick = onAddClip,
@@ -348,6 +386,34 @@ fun VideoProTimeline(
                                         contentDescription = "Add more video clips",
                                         tint = Color.White,
                                         modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                onClick = onOpenColorCanvas,
+                                color = Color(0xFF152236),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                                modifier = Modifier
+                                    .size(width = 48.dp, height = 52.dp)
+                                    .testTag("timeline_add_color_bg_btn")
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Palette,
+                                        contentDescription = "Add Black or Multi-Color Screen",
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "BG",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFBAE6FD)
                                     )
                                 }
                             }
@@ -670,8 +736,39 @@ private fun FilmstripVideoClipBlock(
             .clickable(onClick = onClick)
             .testTag("timeline_clip_$index")
     ) {
-        // 1. Stitched Continuous Filmstrip Frames
-        if (thumbs.isNotEmpty()) {
+        // 1. Procedural Color Canvas OR Stitched Continuous Filmstrip Frames
+        if (clip.colorCanvas != null) {
+            val cfg = clip.colorCanvas
+            val bgModifier = when (cfg.style) {
+                CanvasBackgroundStyle.SOLID -> Modifier
+                    .fillMaxSize()
+                    .background(Color(cfg.primaryColorArgb))
+                else -> Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(cfg.primaryColorArgb),
+                                Color(cfg.secondaryColorArgb),
+                                Color(cfg.tertiaryColorArgb)
+                            )
+                        )
+                    )
+            }
+            Box(modifier = bgModifier) {
+                Text(
+                    text = clip.displayName,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = if (isSelected) 17.dp else 6.dp, bottom = 5.dp, end = 6.dp)
+                )
+            }
+        } else if (thumbs.isNotEmpty()) {
             val tileCount = (widthDp.value / 42f).roundToInt().coerceIn(1, 12)
             Row(modifier = Modifier.fillMaxSize()) {
                 for (i in 0 until tileCount) {
